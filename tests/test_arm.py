@@ -2,6 +2,7 @@ import asyncio
 import math
 
 import pytest
+from motorbridge import Mode
 from viam.proto.component.arm import JointPositions, MoveOptions
 
 from src.rebot_b601.arm import ARM_CAN_IDS, B601Arm
@@ -321,3 +322,61 @@ async def test_close_releases_bus(fast_arm):
     arm, ctrl = fast_arm
     await arm.close()
     assert ctrl.closed and arm.bus is None
+
+
+async def test_set_and_get_manual_mode(fast_arm):
+    arm, _ = fast_arm
+    assert await arm.get_manual_mode() is False
+    await arm.set_manual_mode(True)
+    assert await arm.get_manual_mode() is True
+    with pytest.raises(RuntimeError, match="manual mode"):
+        await arm.move_to_joint_positions(JointPositions(values=[1, 0, 0, 0, 0, 0]))
+    await arm.set_manual_mode(False)
+    assert await arm.get_manual_mode() is False
+    await arm.move_to_joint_positions(JointPositions(values=[1, 0, 0, 0, 0, 0]))
+
+
+async def test_set_manual_mode_rejects_negative_enabled_for(fast_arm):
+    arm, _ = fast_arm
+    with pytest.raises(ValueError):
+        await arm.set_manual_mode(True, -1)
+    assert await arm.get_manual_mode() is False
+
+
+async def test_manual_mode_time_limit_restores_hold(fast_arm):
+    arm, ctrl = fast_arm
+    await arm.set_manual_mode(True, 1)
+    assert ctrl.motors[2].mode == Mode.MIT
+    await asyncio.sleep(1.4)
+    assert await arm.get_manual_mode() is False
+    assert ctrl.motors[2].mode == Mode.POS_VEL  # position hold restored
+    await arm.move_to_joint_positions(JointPositions(values=[1, 0, 0, 0, 0, 0]))
+
+
+async def test_reenter_without_limit_clears_deadline(fast_arm):
+    arm, _ = fast_arm
+    await arm.set_manual_mode(True, 1)
+    await arm.set_manual_mode(True, 0)
+    await asyncio.sleep(1.4)
+    assert await arm.get_manual_mode() is True
+    await arm.set_manual_mode(False)
+
+
+async def test_reenter_after_timeout_gets_new_limit(fast_arm):
+    arm, _ = fast_arm
+    await arm.set_manual_mode(True, 1)
+    await asyncio.sleep(1.4)
+    assert await arm.get_manual_mode() is False
+    await arm.set_manual_mode(True, 1)
+    assert await arm.get_manual_mode() is True
+    await asyncio.sleep(1.4)
+    assert await arm.get_manual_mode() is False
+
+
+async def test_close_during_timed_manual_mode_leaves_torque_off(factory):
+    arm = B601Arm.new(make_config("arm", disable_torque_on_close=True, **FAST), {})
+    ctrl = factory.latest
+    await arm.set_manual_mode(True, 1)
+    await arm.close()
+    await asyncio.sleep(1.4)  # past the old deadline: nothing may re-enable the motors
+    assert not any(ctrl.motors[c].enabled for c in ARM_CAN_IDS)

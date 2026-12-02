@@ -103,6 +103,7 @@ class B601Arm(Arm, EasyResource):
         self._last_warn: Dict[str, float] = {}
         self._manual_thread: Optional[threading.Thread] = None
         self._manual_stop = threading.Event()
+        self._manual_deadline: Optional[float] = None  # monotonic; read only by _manual_loop
         self.motion: Optional[MotionClient] = None
         self._last_health: Dict[int, JointHealth] = {}
 
@@ -629,20 +630,30 @@ class B601Arm(Arm, EasyResource):
             self._exit_manual_mode_sync(restore=True)
             self._hold_current()
 
+    def _in_manual_mode(self) -> bool:
+        return self._manual_thread is not None and self._manual_thread.is_alive()
+
     def _ensure_not_manual(self):
-        if self._manual_thread is not None and self._manual_thread.is_alive():
+        if self._in_manual_mode():
             raise RuntimeError('arm is in manual mode; send {"manual_mode": "exit"} before moving')
 
     # ---------------------------------------------------------- manual mode
 
-    def _enter_manual_mode_sync(self):
-        if self._manual_thread is not None and self._manual_thread.is_alive():
-            return
+    def _enter_manual_mode_sync(self, enabled_for: float = 0):
+        deadline = time.monotonic() + enabled_for if enabled_for > 0 else None
+        if self._in_manual_mode() and not self._manual_stop.is_set():
+            self._manual_deadline = deadline  # reset or clear the limit
+            if not self._manual_stop.is_set():
+                return
+            # The loop expired between the check and the write: restart below.
+        if self._manual_thread is not None:
+            self._exit_manual_mode_sync(restore=False)  # join a loop that is stopping or has ended
         self.ops.cancel_current()
         states = self._read_states()
         self._check_ready(states)
         self._configure_motors(Mode.MIT)
         self._manual_stop.clear()
+        self._manual_deadline = deadline  # after the exit above, which clears it
         self._manual_thread = threading.Thread(target=self._manual_loop, name="b601-manual", daemon=True)
         self._manual_thread.start()
         LOGGER.warning("manual mode entered: gravity compensation is experimental; keep a hand on the arm")
@@ -652,15 +663,21 @@ class B601Arm(Arm, EasyResource):
         if thread is None:
             return
         self._manual_stop.set()
+        self._manual_deadline = None
         if thread.is_alive():
             thread.join(timeout=2.0)
         self._manual_thread = None
-        if restore and self.bus is not None:
-            try:
-                self._configure_motors()
-                self._hold_current()
-            except Exception:
-                LOGGER.warning("failed to restore position mode after manual mode", exc_info=True)
+        if restore:
+            self._restore_hold()
+
+    def _restore_hold(self):
+        if self.bus is None:
+            return
+        try:
+            self._configure_motors()
+            self._hold_current()
+        except Exception:
+            LOGGER.warning("failed to restore position mode after manual mode", exc_info=True)
 
     def manual_torques(self, positions_deg: Sequence[float]) -> List[float]:
         """Feed-forward torques (Nm) that cancel gravity at the given pose."""
@@ -674,7 +691,13 @@ class B601Arm(Arm, EasyResource):
 
     def _manual_loop(self):
         period = 1.0 / DEFAULT_MANUAL_HZ
+        timed_out = False
         while not self._manual_stop.is_set():
+            deadline = self._manual_deadline
+            if deadline is not None and time.monotonic() >= deadline:
+                timed_out = True
+                self._manual_stop.set()
+                break
             start = time.monotonic()
             try:
                 states = self._read_states(retries=1)
@@ -702,6 +725,11 @@ class B601Arm(Arm, EasyResource):
                 )
                 LOGGER.debug("manual loop error", exc_info=True)
             self._manual_stop.wait(max(0.0, period - (time.monotonic() - start)))
+        if timed_out:
+            # Restored on this thread, so close/reconfigure (which join this thread) always
+            # see the restore finished before they disable torque or release the bus.
+            LOGGER.info("manual mode time limit reached; restoring position hold")
+            self._restore_hold()
 
     # ------------------------------------------------------------ Viam API
 
@@ -761,6 +789,18 @@ class B601Arm(Arm, EasyResource):
     async def get_3d_models(self, *, extra=None, timeout=None, **kwargs) -> Dict[str, Mesh]:
         return kinematics.arm_3d_models(self.model)
 
+    async def set_manual_mode(self, manual_mode: bool, enabled_for: int = 0, *, extra=None, timeout=None, **kwargs):
+        if enabled_for < 0:
+            raise ValueError("enabled_for must be >= 0 seconds (0 means no time limit)")
+        if manual_mode:
+            await asyncio.to_thread(self._enter_manual_mode_sync, enabled_for)
+        else:
+            await asyncio.to_thread(self._exit_manual_mode_sync, True)
+
+    async def get_manual_mode(self, *, extra=None, timeout=None, **kwargs) -> bool:
+        # A loop that is restoring after its time limit is still alive but already stopping.
+        return self._in_manual_mode() and not self._manual_stop.is_set()
+
     def _health_report(self) -> Dict[str, Any]:
         states = self._read_states()
         self._update_health(states)
@@ -768,7 +808,7 @@ class B601Arm(Arm, EasyResource):
         for i, cid in enumerate(ARM_CAN_IDS):
             h = self._last_health.get(cid)
             report[JOINT_NAMES[i]] = h.as_dict() if h else None
-        report["manual_mode"] = self._manual_thread is not None and self._manual_thread.is_alive()
+        report["manual_mode"] = self._in_manual_mode()
         report["torque_enabled"] = self._torque_enabled
         report["bus_reconnects"] = self.bus.reconnects if self.bus else 0
         return report
@@ -835,10 +875,10 @@ class B601Arm(Arm, EasyResource):
             elif name == "manual_mode" or name in ("enter_manual_mode", "exit_manual_mode"):
                 action = arg if name == "manual_mode" else ("enter" if name == "enter_manual_mode" else "exit")
                 if action == "enter":
-                    await asyncio.to_thread(self._enter_manual_mode_sync)
+                    await self.set_manual_mode(True)
                     result[name] = "entered manual mode"
                 elif action == "exit":
-                    await asyncio.to_thread(self._exit_manual_mode_sync, True)
+                    await self.set_manual_mode(False)
                     result[name] = "exited manual mode"
                 else:
                     raise ValueError("'manual_mode' must be 'enter' or 'exit'")
