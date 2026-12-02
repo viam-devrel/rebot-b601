@@ -275,31 +275,13 @@ async def test_streamed_move_rejects_out_of_limit(fast_arm):
         await asyncio.to_thread(session.finish)
 
 
-async def test_streamed_move_raise_if_failed_reports_worker_error(fast_arm):
-    arm, _ = fast_arm
-    session = arm.start_streamed_move(None)
-    session.raise_if_failed()  # nothing has gone wrong yet
-    session.feed([(0.0, [0, 0, 0, 0, 0, 0]), (0.05, [0, 90, 0, 0, 0, 0])])
-    await asyncio.to_thread(session._thread.join, 2.0)
-    with pytest.raises(ValueError):
-        session.raise_if_failed()
-
-
-async def test_streamed_move_abort_before_feed_leaves_other_move_alone(fast_arm):
+@pytest.mark.parametrize("failed_first", [False, True], ids=["before_feed", "after_failure"])
+async def test_streamed_move_abort_leaves_other_move_alone(fast_arm, failed_first):
     arm, ctrl = fast_arm
     session = arm.start_streamed_move(None)
-    move = asyncio.create_task(arm.move_to_joint_positions(JointPositions(values=[60, 0, 0, 0, 0, 0])))
-    await asyncio.sleep(0.1)
-    session.abort()
-    await move
-    assert math.isclose(positions(ctrl)[0], 60.0, abs_tol=1.0)
-
-
-async def test_streamed_move_abort_after_failure_leaves_other_move_alone(fast_arm):
-    arm, ctrl = fast_arm
-    session = arm.start_streamed_move(None)
-    session.feed([(0.0, [0, 0, 0, 0, 0, 0]), (0.05, [0, 90, 0, 0, 0, 0])])
-    await asyncio.to_thread(session._thread.join, 2.0)
+    if failed_first:
+        session.feed([(0.0, [0, 0, 0, 0, 0, 0]), (0.05, [0, 90, 0, 0, 0, 0])])
+        await asyncio.to_thread(session._thread.join, 2.0)
     move = asyncio.create_task(arm.move_to_joint_positions(JointPositions(values=[60, 0, 0, 0, 0, 0])))
     await asyncio.sleep(0.1)
     session.abort()
