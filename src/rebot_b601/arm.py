@@ -8,7 +8,7 @@ import math
 import queue
 import threading
 import time
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, AsyncIterator, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from motorbridge import Mode
 from viam.components.arm import Arm, JointPositions, Pose
@@ -751,6 +751,29 @@ class B601Arm(Arm, EasyResource):
     def start_streamed_move(self, extra: Optional[Mapping[str, Any]] = None) -> "StreamedMove":
         return StreamedMove(self, self._move_options(None, extra))
 
+    async def move_through_joint_positions_streamed(
+        self, batches: AsyncIterator[List[Arm.TrajectoryPoint]], *, extra=None, timeout=None, **kwargs
+    ) -> AsyncIterator[Arm.TrajectoryUpdate]:
+        # The SDK servicer has already validated timing (first point t=0, strictly increasing).
+        session = self.start_streamed_move(extra)
+        finished = False
+        try:
+            acked = False
+            async for batch in batches:
+                session.raise_if_failed()  # surface a fault while the stream is still open
+                session.feed([(p.time.total_seconds(), list(p.positions)) for p in batch])
+                acked = True
+                yield Arm.TrajectoryUpdate()
+            if not acked:
+                yield Arm.TrajectoryUpdate()  # the SDK contract: at least one update
+            await asyncio.to_thread(session.finish)
+            finished = True
+        finally:
+            # Covers errors, task cancellation and GeneratorExit from aclose(), so the
+            # worker never stays blocked holding the ops slot.
+            if not finished:
+                session.abort()
+
     async def get_end_position(self, *, extra=None, timeout=None, **kwargs) -> Pose:
         positions = await asyncio.to_thread(self._read_positions_deg)
         x, y, z, ox, oy, oz, theta = self.model.end_position(positions)
@@ -800,6 +823,9 @@ class B601Arm(Arm, EasyResource):
     async def get_manual_mode(self, *, extra=None, timeout=None, **kwargs) -> bool:
         # A loop that is restoring after its time limit is still alive but already stopping.
         return self._in_manual_mode() and not self._manual_stop.is_set()
+
+    async def get_properties(self, *, extra=None, timeout=None, **kwargs) -> Arm.Properties:
+        return Arm.Properties(support_manual_mode=True, support_cartesian_commands=self.motion is not None)
 
     def _health_report(self) -> Dict[str, Any]:
         states = self._read_states()

@@ -1,8 +1,10 @@
 import asyncio
 import math
+from datetime import timedelta
 
 import pytest
 from motorbridge import Mode
+from viam.components.arm import Arm
 from viam.proto.component.arm import JointPositions, MoveOptions
 
 from src.rebot_b601.arm import ARM_CAN_IDS, B601Arm
@@ -380,3 +382,74 @@ async def test_close_during_timed_manual_mode_leaves_torque_off(factory):
     await arm.close()
     await asyncio.sleep(1.4)  # past the old deadline: nothing may re-enable the motors
     assert not any(ctrl.motors[c].enabled for c in ARM_CAN_IDS)
+
+
+def tp(t, q):
+    return Arm.TrajectoryPoint(time=timedelta(seconds=t), positions=list(q))
+
+
+async def test_get_properties(fast_arm, factory):
+    arm, _ = fast_arm
+    props = await arm.get_properties()
+    assert props.support_manual_mode and not props.support_cartesian_commands
+
+    from viam.services.motion import MotionClient
+
+    deps = {MotionClient.get_resource_name("builtin"): object()}
+    with_motion = B601Arm.new(make_config("arm2", motion="builtin", **FAST), deps)
+    assert (await with_motion.get_properties()).support_cartesian_commands
+
+
+async def test_streamed_generator_acks_each_batch(fast_arm):
+    arm, ctrl = fast_arm
+
+    async def batches():
+        yield [tp(0.0, [0] * 6), tp(0.05, [4, 0, 0, 0, 0, 0])]
+        yield [tp(0.1, [8, 0, 0, 0, 0, 0])]
+
+    updates = [u async for u in arm.move_through_joint_positions_streamed(batches())]
+    assert len(updates) == 2
+    assert math.isclose(positions(ctrl)[0], 8.0, abs_tol=1.0)
+
+
+async def test_streamed_generator_empty_stream_still_acks(fast_arm):
+    arm, _ = fast_arm
+
+    async def batches():
+        return
+        yield  # makes this an async generator
+
+    updates = [u async for u in arm.move_through_joint_positions_streamed(batches())]
+    assert len(updates) == 1
+
+
+async def test_streamed_generator_raises_fault_before_stream_closes(fast_arm):
+    arm, _ = fast_arm
+    reached_end = False
+
+    async def batches():
+        nonlocal reached_end
+        yield [tp(0.0, [0] * 6), tp(0.05, [0, 90, 0, 0, 0, 0])]  # joint 2 out of limits
+        await asyncio.sleep(0.3)  # the worker fails meanwhile
+        yield [tp(0.4, [0] * 6)]
+        yield [tp(0.5, [0] * 6)]
+        reached_end = True
+
+    with pytest.raises(ValueError):
+        async for _ in arm.move_through_joint_positions_streamed(batches()):
+            pass
+    assert not reached_end
+
+
+async def test_streamed_generator_aclose_releases_slot(fast_arm):
+    arm, ctrl = fast_arm
+
+    async def batches():
+        yield [tp(0.0, [0] * 6)]
+        await asyncio.Event().wait()  # the client goes quiet
+
+    gen = arm.move_through_joint_positions_streamed(batches())
+    await gen.__anext__()
+    await gen.aclose()
+    await asyncio.wait_for(arm.move_to_joint_positions(JointPositions(values=[5, 0, 0, 0, 0, 0])), 3.0)
+    assert math.isclose(positions(ctrl)[0], 5.0, abs_tol=1.0)
