@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Requires viam-sdk 0.85 (was capped below 0.82). The module no longer patches the SDK's arm
+  servicer: 0.85 serves `MoveThroughJointPositions`, its streamed variant and `Get3DModels` itself.
+
+### Added
+- Arm `SetManualMode` / `GetManualMode`. `enabled_for` limits a manual session; when it expires
+  the arm restores its position hold. The `manual_mode` DoCommand is unchanged.
+- Arm `GetProperties`: manual mode is supported; cartesian commands are reported only when a
+  `motion` service is configured.
+
+### Fixed
+- A streamed move now fails mid-stream on a fault instead of only when the stream closes, and a
+  `stop` while the client pauses between batches no longer hangs.
+- Aborting a streamed move no longer cancels an unrelated move that holds the arm.
+
 ## 0.5.1 (2026-12-02)
 
 ### Fixed
