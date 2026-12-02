@@ -7,6 +7,7 @@ from viam.proto.component.arm import JointPositions, MoveOptions
 from src.rebot_b601.arm import ARM_CAN_IDS, B601Arm
 from src.rebot_b601.bus import BusError
 from src.rebot_b601.damiao import CollisionError, MotorFault, OverTemperatureError
+from src.rebot_b601.ops import OperationCancelled
 from tests.conftest import FAST, make_config
 
 
@@ -269,6 +270,51 @@ async def test_streamed_move_rejects_out_of_limit(fast_arm):
     session.feed([(0.0, [0, 0, 0, 0, 0, 0]), (0.05, [0, 90, 0, 0, 0, 0])])
     with pytest.raises(ValueError):
         await asyncio.to_thread(session.finish)
+
+
+async def test_streamed_move_raise_if_failed_reports_worker_error(fast_arm):
+    arm, _ = fast_arm
+    session = arm.start_streamed_move(None)
+    session.raise_if_failed()  # nothing has gone wrong yet
+    session.feed([(0.0, [0, 0, 0, 0, 0, 0]), (0.05, [0, 90, 0, 0, 0, 0])])
+    await asyncio.to_thread(session._thread.join, 2.0)
+    with pytest.raises(ValueError):
+        session.raise_if_failed()
+
+
+async def test_streamed_move_abort_before_feed_leaves_other_move_alone(fast_arm):
+    arm, ctrl = fast_arm
+    session = arm.start_streamed_move(None)
+    move = asyncio.create_task(arm.move_to_joint_positions(JointPositions(values=[60, 0, 0, 0, 0, 0])))
+    await asyncio.sleep(0.1)
+    session.abort()
+    await move
+    assert math.isclose(positions(ctrl)[0], 60.0, abs_tol=1.0)
+
+
+async def test_streamed_move_abort_after_failure_leaves_other_move_alone(fast_arm):
+    arm, ctrl = fast_arm
+    session = arm.start_streamed_move(None)
+    session.feed([(0.0, [0, 0, 0, 0, 0, 0]), (0.05, [0, 90, 0, 0, 0, 0])])
+    await asyncio.to_thread(session._thread.join, 2.0)
+    move = asyncio.create_task(arm.move_to_joint_positions(JointPositions(values=[60, 0, 0, 0, 0, 0])))
+    await asyncio.sleep(0.1)
+    session.abort()
+    await move
+    assert math.isclose(positions(ctrl)[0], 60.0, abs_tol=1.0)
+
+
+async def test_stop_while_stream_paused_fails_the_stream(fast_arm):
+    arm, _ = fast_arm
+    session = arm.start_streamed_move(None)
+    session.feed([(0.0, [0, 0, 0, 0, 0, 0])])
+    await asyncio.sleep(0.2)  # the worker is now waiting for the next batch
+    try:
+        await asyncio.wait_for(arm.stop(), 1.0)
+        with pytest.raises(OperationCancelled):
+            await asyncio.to_thread(session.finish)
+    finally:
+        session.abort()  # on the old code, this is what unblocks the worker so the test can end
 
 
 async def test_close_releases_bus(fast_arm):

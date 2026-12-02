@@ -32,7 +32,7 @@ from .bus import (
     is_motor_timeout,
 )
 from .damiao import CollisionError, JointHealth, MotorFault, OverTemperatureError
-from .ops import SingleOperationManager
+from .ops import OperationCancelled, SingleOperationManager
 from .trajectory import MoveOptions, plan
 
 LOGGER = getLogger(__name__)
@@ -889,6 +889,7 @@ class StreamedMove:
     """
 
     _SENTINEL = object()
+    _POLL_S = 0.1  # how often a worker waiting for the next batch checks for cancellation
 
     def __init__(self, arm: B601Arm, opts: MoveOptions):
         self.arm = arm
@@ -897,6 +898,8 @@ class StreamedMove:
         self._error: Optional[BaseException] = None
         self._thread = threading.Thread(target=self._run, name="b601-stream", daemon=True)
         self._started = False
+        self._cancel: Optional[threading.Event] = None  # this session's own op event
+        self._aborted = False
 
     def feed(self, points: Sequence[Tuple[float, Sequence[float]]]):
         if not self._started:
@@ -904,6 +907,11 @@ class StreamedMove:
             self._thread.start()
         for p in points:
             self._queue.put(p)
+
+    def raise_if_failed(self):
+        """Raise the worker's error now, so a fault reaches the caller mid-stream."""
+        if self._error is not None:
+            raise self._error
 
     def finish(self):
         if not self._started:
@@ -914,19 +922,32 @@ class StreamedMove:
             raise self._error
 
     def abort(self):
-        self.arm.ops.cancel_current()
+        # Cancel only this session's operation. ops.cancel_current() would kill whatever
+        # holds the slot, which is someone else's move before the first feed or after
+        # this worker has already failed.
+        self._aborted = True
+        if self._cancel is not None:
+            self._cancel.set()
         self._queue.put(self._SENTINEL)
 
     def _points(self, cancel: threading.Event):
-        while True:
-            item = self._queue.get()
-            if item is self._SENTINEL or cancel.is_set():
+        while not cancel.is_set():
+            try:
+                item = self._queue.get(timeout=self._POLL_S)
+            except queue.Empty:
+                continue
+            if item is self._SENTINEL:
                 return
             yield item
 
     def _run(self):
+        if self._aborted:
+            return  # never take the slot: ops.new() would cancel the current move
         try:
             with self.arm.ops.new() as cancel:
+                self._cancel = cancel
+                if self._aborted:
+                    return
                 self.arm._ensure_not_manual()
                 states = self.arm._read_states()
                 self.arm._check_ready(states)
@@ -939,5 +960,7 @@ class StreamedMove:
                 last, trip_counts = self.arm._stream_setpoints(checked(), self.opts, cancel)
                 if last is not None and self.opts.wait_at_end and not cancel.is_set():
                     self.arm._wait_settle(last, cancel, _POST_STREAM_SETTLE_S, trip_counts)
-        except BaseException as exc:  # surfaced to the RPC handler
+                if cancel.is_set() and not self._aborted:
+                    raise OperationCancelled("streamed move cancelled by another operation (stop or a new move)")
+        except BaseException as exc:  # surfaced through raise_if_failed / finish
             self._error = exc
