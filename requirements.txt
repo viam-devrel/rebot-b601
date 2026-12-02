@@ -1,2 +1,7 @@
-viam-sdk>=0.80.0
-motorbridge>=0.5.5
+# viam-sdk 0.82 made get_manual_mode, set_manual_mode, get_properties and
+# move_through_joint_positions_streamed abstract on Arm; B601Arm does not implement
+# them yet, so it cannot be instantiated on 0.82+. (There is no 0.81 release.)
+viam-sdk>=0.80.0,<0.82
+# 0.6.0 moved RobStride faults from status_code to fault_code (damiao.robstride_codes
+# reads both). Capped so the next contract change is a deliberate bump.
+motorbridge>=0.5.5,<0.7

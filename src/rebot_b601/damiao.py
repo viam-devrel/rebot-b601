@@ -3,9 +3,18 @@
 The high nibble of the first byte in every Damiao feedback frame is the motor
 status ("ERR" in the vendor manual). motorbridge surfaces it as
 ``MotorState.status_code``. Codes 0x8 and above are faults that the motor
-latches until ``clear_error`` (or a power cycle for hardware faults). RobStride
-motors reuse the same field for a 6-bit fault bitfield instead, decoded here by
-``ROBSTRIDE_FAULT_BITS``.
+latches until ``clear_error`` (or a power cycle for hardware faults).
+
+RobStride status frames carry a 2-bit mode (bits 22-23 of the 29-bit feedback
+id) and a 6-bit fault bitfield (bits 16-21), decoded here by
+``ROBSTRIDE_FAULT_BITS``. Where motorbridge puts them changed in 0.6.0:
+
+- motorbridge < 0.6: ``status_code`` is the fault bitfield; the mode is dropped.
+- motorbridge >= 0.6: ``status_code`` is the mode (0 reset, 1 calibration,
+  2 run) and the fault bitfield moved to the new ``fault_code`` field.
+
+``robstride_codes`` reads either layout. Treating a 0.6 ``status_code`` as fault
+bits turns a healthy motor in Run mode (2) into "over-current" (bit 0x02).
 """
 
 from dataclasses import dataclass
@@ -33,8 +42,8 @@ TRANSIENT_FAULTS = {0xD}
 HARD_FAULTS = {0x8, 0x9, 0xA, 0xB, 0xC, 0xE}
 
 # RobStride status frames carry a 6-bit fault field (bits 16-21 of the feedback id);
-# motorbridge exposes it as MotorState.status_code. Zero is healthy. Bench check
-# 2026-09-18: rs-06 motors on a low supply read 0x1.
+# zero is healthy. See robstride_codes for where motorbridge exposes it. Bench check
+# 2026-09-18 (motorbridge 0.5.x): rs-06 motors on a low supply read 0x1.
 ROBSTRIDE_FAULT_BITS = {
     0x01: "undervoltage",
     0x02: "over-current",
@@ -43,6 +52,11 @@ ROBSTRIDE_FAULT_BITS = {
     0x10: "HALL encoder fault",
     0x20: "not calibrated",
 }
+
+ROBSTRIDE_FAULT_MASK = 0x3F
+
+# RobStride mode field (bits 22-23 of the feedback id).
+ROBSTRIDE_MODE_TEXT = {0: "reset", 1: "calibration", 2: "run"}
 
 # Damiao RW register ids (see motorbridge.damiao_registers).
 RID_UV_VALUE = 0
@@ -53,6 +67,42 @@ RID_DEC = 5
 RID_MAX_SPD = 6
 RID_TIMEOUT = 9
 RID_CTRL_MODE = 10
+
+
+def decode_robstride_status_id(arbitration_id: int) -> tuple:
+    """Split a RobStride 29-bit status/active-report id into (comm_type, mode, fault_bits,
+    motor_id, host_id), per the RobStride private protocol (type 2 feedback layout):
+    bits 28-24 type, 23-22 mode, 21-16 faults, 15-8 motor id, 7-0 host id.
+
+    motorbridge does this decoding for the module; this is the reference used by the
+    tests and for reading candump output by hand.
+    """
+    return (
+        (arbitration_id >> 24) & 0x1F,
+        (arbitration_id >> 22) & 0x03,
+        (arbitration_id >> 16) & ROBSTRIDE_FAULT_MASK,
+        (arbitration_id >> 8) & 0xFF,
+        arbitration_id & 0xFF,
+    )
+
+
+def robstride_codes(state) -> tuple:
+    """Return (fault_bits, mode) from a motorbridge RobStride MotorState.
+
+    motorbridge >= 0.6 has a ``fault_code`` field and puts the mode in
+    ``status_code``; older releases have no ``fault_code`` and put the fault
+    bitfield in ``status_code`` (mode unknown, returned as None).
+    """
+    status = int(getattr(state, "status_code", 0))
+    if hasattr(state, "fault_code"):
+        return int(state.fault_code), status
+    return status, None
+
+
+def robstride_mode_text(mode: Optional[int]) -> Optional[str]:
+    if mode is None:
+        return None
+    return ROBSTRIDE_MODE_TEXT.get(mode, f"unknown mode {mode}")
 
 
 def status_text(code: int, vendor: str = "damiao") -> str:
@@ -94,14 +144,22 @@ class JointHealth:
     # True when the state came from a RobStride mechPos parameter read (bus.PositionOnlyState):
     # only pos_deg is measured; the other fields are unknown and must not drive safety checks.
     position_only: bool = False
+    # RobStride only: "reset", "calibration" or "run" (motorbridge >= 0.6), else None.
+    mode: Optional[str] = None
 
     @classmethod
     def from_state(cls, can_id: int, state, vendor: str = "damiao") -> "JointHealth":
         import math
 
         position_only = bool(getattr(state, "position_only", False))
-        healthy = 0 if vendor == "robstride" else STATUS_ENABLED
-        code = int(getattr(state, "status_code", healthy))
+        mode = None
+        if vendor == "robstride":
+            # status_code is the decoded fault bitfield for RobStride, whichever motorbridge
+            # layout the state came in (see robstride_codes).
+            code, raw_mode = robstride_codes(state)
+            mode = None if position_only else robstride_mode_text(raw_mode)
+        else:
+            code = int(getattr(state, "status_code", STATUS_ENABLED))
         return cls(
             can_id=can_id,
             status_code=code,
@@ -114,6 +172,7 @@ class JointHealth:
             t_mos_c=float(getattr(state, "t_mos", 0.0)),
             t_rotor_c=float(getattr(state, "t_rotor", 0.0)),
             position_only=position_only,
+            mode=mode,
         )
 
     def as_dict(self) -> dict:
@@ -128,6 +187,7 @@ class JointHealth:
             "t_mos_c": self.t_mos_c,
             "t_rotor_c": self.t_rotor_c,
             "position_only": self.position_only,
+            "mode": self.mode,
         }
 
 
