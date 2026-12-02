@@ -30,7 +30,7 @@ if [ "$(uname)" = "Darwin" ] && [ -f /usr/local/lib/libPCBUSB.dylib ]; then
 fi
 
 if [ "${1:-}" = "--check" ]; then
-    exec "$VENV/bin/python" -c "import src.main; from src.rebot_b601 import arm_service; assert arm_service.installed(); print('rebot-b601 module OK')"
+    exec "$VENV/bin/python" -c "import src.main; from src.rebot_b601.arm import B601Arm; assert not B601Arm.__abstractmethods__, sorted(B601Arm.__abstractmethods__); print('rebot-b601 module OK')"
 fi
 
 exec "$VENV/bin/python" -m src.main "$@"

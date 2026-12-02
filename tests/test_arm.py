@@ -1,12 +1,16 @@
 import asyncio
 import math
+from datetime import timedelta
 
 import pytest
+from motorbridge import Mode
+from viam.components.arm import Arm
 from viam.proto.component.arm import JointPositions, MoveOptions
 
 from src.rebot_b601.arm import ARM_CAN_IDS, B601Arm
 from src.rebot_b601.bus import BusError
 from src.rebot_b601.damiao import CollisionError, MotorFault, OverTemperatureError
+from src.rebot_b601.ops import OperationCancelled
 from tests.conftest import FAST, make_config
 
 
@@ -271,7 +275,163 @@ async def test_streamed_move_rejects_out_of_limit(fast_arm):
         await asyncio.to_thread(session.finish)
 
 
+@pytest.mark.parametrize("failed_first", [False, True], ids=["before_feed", "after_failure"])
+async def test_streamed_move_abort_leaves_other_move_alone(fast_arm, failed_first):
+    arm, ctrl = fast_arm
+    session = arm.start_streamed_move(None)
+    if failed_first:
+        session.feed([(0.0, [0, 0, 0, 0, 0, 0]), (0.05, [0, 90, 0, 0, 0, 0])])
+        await asyncio.to_thread(session._thread.join, 2.0)
+    move = asyncio.create_task(arm.move_to_joint_positions(JointPositions(values=[60, 0, 0, 0, 0, 0])))
+    await asyncio.sleep(0.1)
+    session.abort()
+    await move
+    assert math.isclose(positions(ctrl)[0], 60.0, abs_tol=1.0)
+
+
+async def test_stop_while_stream_paused_fails_the_stream(fast_arm):
+    arm, _ = fast_arm
+    session = arm.start_streamed_move(None)
+    session.feed([(0.0, [0, 0, 0, 0, 0, 0])])
+    await asyncio.sleep(0.2)  # the worker is now waiting for the next batch
+    try:
+        await asyncio.wait_for(arm.stop(), 1.0)
+        with pytest.raises(OperationCancelled):
+            await asyncio.to_thread(session.finish)
+    finally:
+        session.abort()  # on the old code, this is what unblocks the worker so the test can end
+
+
 async def test_close_releases_bus(fast_arm):
     arm, ctrl = fast_arm
     await arm.close()
     assert ctrl.closed and arm.bus is None
+
+
+async def test_set_and_get_manual_mode(fast_arm):
+    arm, _ = fast_arm
+    assert await arm.get_manual_mode() is False
+    await arm.set_manual_mode(True)
+    assert await arm.get_manual_mode() is True
+    with pytest.raises(RuntimeError, match="manual mode"):
+        await arm.move_to_joint_positions(JointPositions(values=[1, 0, 0, 0, 0, 0]))
+    await arm.set_manual_mode(False)
+    assert await arm.get_manual_mode() is False
+    await arm.move_to_joint_positions(JointPositions(values=[1, 0, 0, 0, 0, 0]))
+
+
+async def test_set_manual_mode_rejects_negative_enabled_for(fast_arm):
+    arm, _ = fast_arm
+    with pytest.raises(ValueError):
+        await arm.set_manual_mode(True, -1)
+    assert await arm.get_manual_mode() is False
+
+
+async def test_manual_mode_time_limit_restores_hold(fast_arm):
+    arm, ctrl = fast_arm
+    await arm.set_manual_mode(True, 1)
+    assert ctrl.motors[2].mode == Mode.MIT
+    await asyncio.sleep(1.4)
+    assert await arm.get_manual_mode() is False
+    assert ctrl.motors[2].mode == Mode.POS_VEL  # position hold restored
+    await arm.move_to_joint_positions(JointPositions(values=[1, 0, 0, 0, 0, 0]))
+
+
+async def test_reenter_without_limit_clears_deadline(fast_arm):
+    arm, _ = fast_arm
+    await arm.set_manual_mode(True, 1)
+    await arm.set_manual_mode(True, 0)
+    await asyncio.sleep(1.4)
+    assert await arm.get_manual_mode() is True
+    await arm.set_manual_mode(False)
+
+
+async def test_reenter_after_timeout_gets_new_limit(fast_arm):
+    arm, _ = fast_arm
+    await arm.set_manual_mode(True, 1)
+    await asyncio.sleep(1.4)
+    assert await arm.get_manual_mode() is False
+    await arm.set_manual_mode(True, 1)
+    assert await arm.get_manual_mode() is True
+    await asyncio.sleep(1.4)
+    assert await arm.get_manual_mode() is False
+
+
+async def test_close_during_timed_manual_mode_leaves_torque_off(factory):
+    arm = B601Arm.new(make_config("arm", disable_torque_on_close=True, **FAST), {})
+    ctrl = factory.latest
+    await arm.set_manual_mode(True, 1)
+    await arm.close()
+    await asyncio.sleep(1.4)  # past the old deadline: nothing may re-enable the motors
+    assert not any(ctrl.motors[c].enabled for c in ARM_CAN_IDS)
+
+
+def tp(t, q):
+    return Arm.TrajectoryPoint(time=timedelta(seconds=t), positions=list(q))
+
+
+async def test_get_properties(fast_arm, factory):
+    arm, _ = fast_arm
+    props = await arm.get_properties()
+    assert props.support_manual_mode and not props.support_cartesian_commands
+
+    from viam.services.motion import MotionClient
+
+    deps = {MotionClient.get_resource_name("builtin"): object()}
+    with_motion = B601Arm.new(make_config("arm2", motion="builtin", **FAST), deps)
+    assert (await with_motion.get_properties()).support_cartesian_commands
+
+
+async def test_streamed_generator_acks_each_batch(fast_arm):
+    arm, ctrl = fast_arm
+
+    async def batches():
+        yield [tp(0.0, [0] * 6), tp(0.05, [4, 0, 0, 0, 0, 0])]
+        yield [tp(0.1, [8, 0, 0, 0, 0, 0])]
+
+    updates = [u async for u in arm.move_through_joint_positions_streamed(batches())]
+    assert len(updates) == 2
+    assert math.isclose(positions(ctrl)[0], 8.0, abs_tol=1.0)
+
+
+async def test_streamed_generator_empty_stream_still_acks(fast_arm):
+    arm, _ = fast_arm
+
+    async def batches():
+        return
+        yield  # makes this an async generator
+
+    updates = [u async for u in arm.move_through_joint_positions_streamed(batches())]
+    assert len(updates) == 1
+
+
+async def test_streamed_generator_raises_fault_before_stream_closes(fast_arm):
+    arm, _ = fast_arm
+    reached_end = False
+
+    async def batches():
+        nonlocal reached_end
+        yield [tp(0.0, [0] * 6), tp(0.05, [0, 90, 0, 0, 0, 0])]  # joint 2 out of limits
+        await asyncio.sleep(0.3)  # the worker fails meanwhile
+        yield [tp(0.4, [0] * 6)]
+        yield [tp(0.5, [0] * 6)]
+        reached_end = True
+
+    with pytest.raises(ValueError):
+        async for _ in arm.move_through_joint_positions_streamed(batches()):
+            pass
+    assert not reached_end
+
+
+async def test_streamed_generator_aclose_releases_slot(fast_arm):
+    arm, ctrl = fast_arm
+
+    async def batches():
+        yield [tp(0.0, [0] * 6)]
+        await asyncio.Event().wait()  # the client goes quiet
+
+    gen = arm.move_through_joint_positions_streamed(batches())
+    await gen.__anext__()
+    await gen.aclose()
+    await asyncio.wait_for(arm.move_to_joint_positions(JointPositions(values=[5, 0, 0, 0, 0, 0])), 3.0)
+    assert math.isclose(positions(ctrl)[0], 5.0, abs_tol=1.0)

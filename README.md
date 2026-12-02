@@ -460,8 +460,8 @@ The RDK's builtin motion service executes planned paths by calling the arm's
 `MoveThroughJointPositions` RPC (the RDK arm client's `GoToInputs` delegates to it with no
 fallback). The Python SDK 0.80.0 arm servicer does not implement that RPC, nor
 `MoveThroughJointPositionsStreamed` or `Get3DModels`, so any Python arm module gets UNIMPLEMENTED
-when the motion service runs a plan. This module now swaps in its own servicer
-(`src/rebot_b601/arm_service.py`) to provide them.
+when the motion service runs a plan. 0.2.0–0.5.x swapped in a patched servicer to provide them; from the next release the module
+requires viam-sdk 0.85, whose stock servicer implements all three.
 
 ### Feature comparison (v0.1.0 → v0.2.0)
 
@@ -499,5 +499,4 @@ firmware collision sensitivity, dedicated gripper bus.
 - Hardware validation of streamed moves, the software collision stop, the reconnect path, and
   manual mode. Everything in 0.2.0 was tested against the in-memory fake only.
 - Measuring the setpoint rate the 921600-baud bridge sustains and adjusting the `move_hz` default.
-- An upstream Python SDK change so the servicer swap can be removed.
 - Hardware variant detection: `variant` is set by hand today, and discovery finds DM boards only.
