@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 (2026-12-02)
 
 ### Fixed
 - B601-RS: a healthy motor in Run mode no longer reads as "over-current" and blocks every move.
