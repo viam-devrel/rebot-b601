@@ -6,6 +6,7 @@ real arm (they take time and settle) without hardware. Knobs on the motors let
 tests inject faults, stalls, temperatures, and serial-link failures.
 """
 
+import dataclasses
 import math
 import threading
 import time
@@ -13,6 +14,10 @@ from typing import Dict, List, Optional
 
 from motorbridge import CallError
 from motorbridge.models import MotorState
+
+# motorbridge >= 0.6 reports RobStride faults in fault_code and the mode in status_code.
+_HAS_FAULT_CODE = "fault_code" in {f.name for f in dataclasses.fields(MotorState)}
+_ROBSTRIDE_MODE_RUN = 2
 
 
 class FakeMotor:
@@ -136,6 +141,21 @@ class FakeMotor:
         return self._state()
 
     def _state(self):
+        if self.vendor == "robstride" and _HAS_FAULT_CODE:
+            # Mirror the installed motorbridge: self.status_code is the RobStride fault
+            # bitfield the tests set, which motorbridge >= 0.6 reports as fault_code,
+            # with the motor's mode (Run while enabled) in status_code.
+            return MotorState(
+                can_id=self.can_id,
+                arbitration_id=self.feedback_id,
+                status_code=_ROBSTRIDE_MODE_RUN if self.enabled else 0,
+                pos=self.pos,
+                vel=self.vel + self.vel_noise,
+                torq=self.torq,
+                t_mos=self.t_mos,
+                t_rotor=self.t_rotor,
+                fault_code=self.status_code,
+            )
         return MotorState(
             can_id=self.can_id,
             arbitration_id=self.feedback_id,

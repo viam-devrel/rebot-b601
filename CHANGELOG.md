@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- B601-RS: a healthy motor in Run mode no longer reads as "over-current" and blocks every move.
+  motorbridge 0.6.0 moved RobStride fault bits from `status_code` to a new `fault_code` field and put
+  the motor's mode (0 reset, 1 calibration, 2 run) in `status_code`; the module read mode 2 as fault
+  bit 0x02. Faults are now read from `fault_code` when motorbridge has it and from `status_code`
+  otherwise, and the RS health report gains a `mode` field.
+- The module builds again on a fresh install: `viam-sdk` is capped below 0.82, which made four new
+  `Arm` methods abstract that `B601Arm` does not implement yet. `motorbridge` is capped below 0.7.
+
 ## 0.5.0 (2026-09-19)
 
 Complete working support for the reBot Arm **B601-RS**: kinematics, collision geometry, 3D models and
