@@ -150,7 +150,7 @@ The arm's model carries no tool geometry: a tool with no gripper component of it
 | `holding_threshold_deg` | number | `15` | Stall distance from fully closed that counts as "holding something". dm only |
 | `stall_polls` | int | `4` | Consecutive polls (at 20 Hz) that count as a stall: dm near-zero velocity, rs a position change under 0.5° *and* the streamed setpoints having run more than one tick's travel ahead of the jaw |
 | `move_timeout_s` | number | `6` | Give up waiting for a grab/open after this long. On rs it is slack past the planned duration of the move, not the whole budget: at 10 deg/s a full-travel move legitimately takes half a minute |
-| `collision_geometry` | string | `"hulls"` | Same options as the arm |
+| `collision_geometry` | string | `"hulls"` | `"none"` serves no collision bodies; any other value serves boxes covering each finger's full travel (the model has no moving joint for a mesh to follow) |
 | `reconnect` | bool | `true` | As for the arm |
 
 On the **B601-RS** the gripper is the same motor address, `0x07`, but a RobStride rs-00. RobStride has
@@ -340,9 +340,11 @@ collision boxes, meshes and GLBs; the arm picks the model from `variant`.
   In `meshes` mode the decimated STLs are shipped in the same response, so viam-server needs no files.
 - `get_geometries` returns the per-link bounding boxes posed by the current joint state.
 - `Get3DModels` returns per-link GLB visual meshes for the app's 3D view.
-- The gripper serves a one-DoF URDF: `tool_mount` -> `gripper_base` -> `finger_left_link` on a
-  prismatic joint. Its kinematic input is the left finger's travel in metres, 0 (closed) to the
-  variant's travel when open: 0.05 on DM, 0.0715 on RS.
+- The gripper serves a 0-DoF URDF: `tool_mount` -> `gripper_base` -> `finger_left_link`, all fixed
+  joints, so it has no kinematic inputs and the motion service never plans or drives the jaw; drive
+  it with open/grab. Each finger's box covers its whole travel (0.05 m on DM, 0.0715 m on RS), so
+  the planner sees the jaw at any width. For the same reason the gripper serves boxes in every
+  `collision_geometry` mode but `"none"`.
   Every joint in that model carries translation only, so `gripper_base` and `finger_left_link` keep
   the arm's tool-mount axes and the pose viam-server reports for the gripper component is the arm's
   frame, not an arbitrary vendor one -- `+z` is still the approach axis. The vendor rotations (the
@@ -483,7 +485,7 @@ requires viam-sdk 0.85, whose stock servicer implements all three.
 | Torque readout | `load` | `raw_state` | `load`, `status`, `raw_state` |
 | Gripper models | Two-finger, lite, vacuum, vacuum lite, F/T sensor | One parallel gripper | One parallel gripper (hardware has no others) |
 | Gripper force control | Set/get torque, grab with torque | Fixed config | `set_force`, `grab_with_force` |
-| Gripper geometry / kinematics | Yes | No | Yes (one prismatic DoF) |
+| Gripper geometry / kinematics | Yes | No | Yes (0 DoF) |
 | Gripper attaches to arm | `arm` dependency | Shared bus singleton | `arm` dependency + shared bus |
 | Vendor UI access | UFactory Studio proxy | n/a | n/a (no vendor UI) |
 | Build and release | Cloud build, deploy action, tests, lint | Hand-built tarball | Tests, lint, bootstrap check, tagged-release deploy |

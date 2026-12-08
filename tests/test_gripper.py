@@ -30,16 +30,17 @@ async def test_grab_detects_object_by_stall(gripper):
     assert status.is_holding_something and math.isclose(status.meta["stall_position_deg"], -120.0, abs_tol=2.0)
 
 
-async def test_inputs_are_finger_travel_in_metres(gripper):
+async def test_gripper_has_no_kinematic_inputs(gripper):
+    """0 DoF: motion never plans or drives the jaw; open/grab do."""
     g, motor = gripper
-    await g.go_to_inputs([0.025])
-    assert math.isclose(math.degrees(motor.pos), -135.0, abs_tol=2.0)
-    inputs = await g.get_current_inputs()
-    assert len(inputs) == 1 and math.isclose(inputs[0], 0.025, abs_tol=0.001)
+    before = motor.pos
+    assert await g.get_current_inputs() == []
+    await g.go_to_inputs([])
+    assert motor.pos == before
     with pytest.raises(ValueError):
-        await g.go_to_inputs([1, 2])
+        await g.go_to_inputs([0.025])
     kin = await g.get_kinematics()
-    assert b"prismatic" in kin[1] and len(kin) == 3  # default "hulls": the finger is a hull mesh
+    assert b"prismatic" not in kin[1] and len(kin) == 2
     geos = await g.get_geometries()
     assert len(geos) == 3
 

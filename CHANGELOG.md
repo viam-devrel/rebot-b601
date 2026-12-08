@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Changed
+- The gripper's served model is 0-DoF: the finger joint is fixed and each finger's box covers its
+  whole travel. `get_current_inputs` returns `[]` and `go_to_inputs` takes no inputs. With the finger
+  as a prismatic joint, motion planning used the jaw as a free joint (teleop nudged it ~3 mm a step,
+  fighting open/close), and rdk's teleop executor waited on the gripper's `GoToInputs` every step,
+  whose 0.2 s start-up pause pinned leader-follower teleop at ~5 Hz. Drive the jaw with open/grab.
+  The gripper's `collision_geometry` now only switches between boxes and `"none"`.
 - `collision_geometry` now defaults to `"hulls"` (was `"primitives"`) on the arm and gripper. Set
   `"primitives"` to keep one box per link.
 - Requires viam-sdk 0.85 (was capped below 0.82). The module no longer patches the SDK's arm

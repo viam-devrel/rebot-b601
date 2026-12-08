@@ -156,16 +156,25 @@ def test_dm_base_box_dims_unchanged():
     assert math.isclose(base.box.dims_mm.x, 140.0, abs_tol=1.0)
 
 
+@pytest.mark.parametrize("mode", ["primitives", "meshes", "hulls"])
 @pytest.mark.parametrize("model", BOTH)
-def test_gripper_urdf_has_one_prismatic_dof(model):
-    fmt, data = kinematics.gripper_kinematics(model, "primitives")
-    root = ET.fromstring(data)
-    assert [j.get("type") for j in root.findall("joint")].count("prismatic") == 1
+def test_gripper_model_has_no_dof(model, mode):
+    """A 0-DoF model keeps the motion service from planning the jaw. With the finger as a
+    prismatic joint, IK used it as a free joint (teleop nudged the jaw ~3 mm a step, fighting
+    open/close) and every step waited on the gripper's GoToInputs, which pinned teleop at 5 Hz.
+    The jaw is driven by open/grab; the left finger's box covers its whole travel instead."""
+    out = kinematics.gripper_kinematics(model, mode)
+    assert len(out) == 2  # boxes in every mode: a fixed finger mesh would cover one jaw width only
+    root = ET.fromstring(out[1])
+    assert {j.get("type") for j in root.findall("joint")} == {"fixed"}
     # Link names are identical across variants so frame-system names stay stable.
-    assert _links_with_collision(data) == {"gripper_base", "finger_left_link"}
-    limit = root.find("joint[@name='finger_left']/limit")
-    assert float(limit.get("upper")) == pytest.approx(model.gripper.travel_m)
-    # GetGeometries still reports all three real parts; only the served model is folded to two.
+    assert _links_with_collision(out[1]) == {"gripper_base", "finger_left_link"}
+    g = model.gripper
+    axis_i = max(range(3), key=lambda i: abs(g.axis[i]))
+    size = [float(v) for v in root.find("link[@name='finger_left_link']/collision/geometry/box").get("size").split()]
+    finger = model.primitives[g.left_key]["size"]
+    assert sorted(size) == pytest.approx(sorted(finger[:axis_i] + [finger[axis_i] + g.travel_m] + finger[axis_i + 1 :]))
+    # GetGeometries still reports all three real parts at the jaw's actual width.
     assert len(kinematics.gripper_geometries(model, 0.02)) == 3
 
 
@@ -292,25 +301,25 @@ def test_gripper_model_roots_at_the_tool_mount(model):
     assert mount.find("origin").get("rpy") == "0 0 0"
 
 
-@pytest.mark.parametrize("travel", [0.0, 0.02])
 @pytest.mark.parametrize("model", BOTH)
-def test_gripper_boxes_did_not_move_in_space(model, travel):
+def test_gripper_boxes_did_not_move_in_space(model):
     """The frame refactor moved every vendor rotation off the joints and onto the collision
     origins. Each body must still land exactly where the vendor chain -- the arm's end_joint,
     then the finger joint, then the slide along the finger's own axis -- puts it. This is the
     assertion that makes the refactor safe: break it and the planner's idea of where the jaw is
     drifts quietly off the metal while every other gripper test stays green.
     """
-    _, bodies = _walk_gripper(kinematics.gripper_kinematics(model, "primitives")[1], travel)
+    _, bodies = _walk_gripper(kinematics.gripper_kinematics(model, "primitives")[1], 0.0)
     g = model.gripper
     mj = model.chain[-1]
     mount = spatial._transform(spatial._rot_rpy(*mj.rpy), list(mj.xyz))
     lxyz, lrpy = g.left_origin
     finger = spatial._mat_mul(mount, spatial._transform(spatial._rot_rpy(*lrpy), list(lxyz)))
-    finger = spatial._mat_mul(finger, spatial._transform(_I3, [a * travel for a in g.axis]))
+    # The finger's box is centred on its travel: halfway between closed and fully open.
+    swept = [c + a * g.travel_m / 2 for c, a in zip(model.primitives[g.left_key]["center"], g.axis)]
     want = {
         "gripper_base": (mount, kinematics.gripper_base_box(model)[0]),
-        "finger_left_link": (finger, model.primitives[g.left_key]["center"]),
+        "finger_left_link": (finger, swept),
     }
     assert set(bodies) == set(want)
     for link, (frame, center) in want.items():

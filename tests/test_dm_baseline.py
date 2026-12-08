@@ -36,6 +36,12 @@ digits) while gripper_base and finger_left_link finally report the tool mount's 
 rather than an arbitrary one. Only the URDF text changed: GRIPPER_MESH_SHAS, the arm payloads,
 MESH_SHAS and GLB_SIZES all held.
 
+The two gripper payload hashes moved a fourth time when the gripper's model went to 0 DoF
+(2026-12-08): finger_left became a fixed joint and its box was stretched over the finger's whole
+travel, so the motion service stops planning the jaw and sending it inputs. With no moving finger
+a fixed mesh would cover one jaw width only, so every mode now serves boxes:
+GRIPPER_MESHES_URDF_SHA and GRIPPER_MESH_SHAS went. The arm payloads and GLBs held.
+
 Note the two naming conventions: mesh keys are gripper_base/left_finger/right_finger while
 geometry labels are gripper_base/finger_left_link/finger_right_link."""
 
@@ -60,12 +66,8 @@ MESH_SHAS = {  # meshes/<link>.stl -> sha256 of the bytes served in meshes mode
     "meshes/link5.stl": "07baaabd37acf17b3441fddabf8a50d71039bd66cff9110c2ba72844f6234149",
     "meshes/link6.stl": "ef30182a5d6117990641d8cf72b20256ca419a23e28e0af3565573448488b4b7",
 }
-GRIPPER_PRIMITIVES_SHA = "05a6c13859d24a684f7eaea35f73bea6c2e1e5e94c6ffa24b90f8c64a8bcfacb"
-GRIPPER_NONE_SHA = "1e7db0c6ac4016b3fd83f413ce6a50f7b7a5ecbc683ad39b29e36e08581024a8"
-GRIPPER_MESHES_URDF_SHA = "09ec8c76ba33f87f0580189c39c82f93399779d9f799a61a67345f76cc90cd04"
-GRIPPER_MESH_SHAS = {  # meshes/<part>.stl -> sha256 of the bytes served in meshes mode
-    "meshes/left_finger.stl": "d24a8c610c8f342f9aa4a528416f52e5a291c90e52c8d6c0a032cbd804430557",
-}
+GRIPPER_PRIMITIVES_SHA = "e6e80aa3dda62e8048cc38a9989d08aea8f8d29aafac535f171ace1c02154485"
+GRIPPER_NONE_SHA = "5038f72f70b26129fe24494523a090cc47c0cb8f8994b6a6f970fa7a61aa5d73"
 GLB_SIZES = {  # models/<link>.glb -> bytes
     "base_link.glb": 305660,
     "end_link.glb": 215080,
@@ -99,9 +101,10 @@ def test_dm_glb_bytes_are_unchanged():
 def test_dm_gripper_payloads_are_unchanged():
     assert _sha(kinematics.gripper_kinematics(spatial.MODELS["dm"], "primitives")[1]) == GRIPPER_PRIMITIVES_SHA
     assert _sha(kinematics.gripper_kinematics(spatial.MODELS["dm"], "none")[1]) == GRIPPER_NONE_SHA
-    _, urdf, meshes = kinematics.gripper_kinematics(spatial.MODELS["dm"], "meshes")
-    assert _sha(urdf) == GRIPPER_MESHES_URDF_SHA
-    assert {k: _sha(v.mesh) for k, v in meshes.items()} == GRIPPER_MESH_SHAS
+    # 0 DoF: boxes in every mode, so meshes mode serves the primitives model.
+    assert kinematics.gripper_kinematics(spatial.MODELS["dm"], "meshes") == kinematics.gripper_kinematics(
+        spatial.MODELS["dm"], "primitives"
+    )
 
 
 def test_dm_gripper_geometries_are_unchanged():

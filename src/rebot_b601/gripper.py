@@ -24,11 +24,10 @@ force is capped by ``limit_cur``, an absolute current limit set by the
 and ignores ``torque_ratio``. Force commands and holding detection are still not
 available there.
 
-Kinematic inputs (``get_current_inputs``/``go_to_inputs``) are the left
-finger's travel in metres (0 = closed, ``model.gripper.travel_m`` = fully
-open), matching the one prismatic joint in the URDF served by
-``get_kinematics``. Motor degrees are still available through the
-``get``/``set`` DoCommands.
+The model served by ``get_kinematics`` has no DoF, so there are no kinematic
+inputs: the motion service never plans or drives the jaw (see
+``kinematics.gripper_urdf``). Drive it with open/grab, or with motor degrees
+through the ``get``/``set`` DoCommands.
 """
 
 import asyncio
@@ -615,9 +614,6 @@ class B601Gripper(Gripper, EasyResource):
     def travel_m_from_deg(self, pos_deg: float) -> float:
         return self.fraction_from_deg(pos_deg) * self.model.gripper.travel_m
 
-    def deg_from_travel_m(self, travel_m: float) -> float:
-        return self.deg_from_fraction(float(travel_m) / self.model.gripper.travel_m)
-
     # ---------------------------------------------------------- Viam API
 
     async def open(self, *, extra=None, timeout=None, **kwargs):
@@ -666,14 +662,11 @@ class B601Gripper(Gripper, EasyResource):
         return kinematics.gripper_geometries(self.model, self.travel_m_from_deg(math.degrees(state.pos)))
 
     async def get_current_inputs(self, *, extra=None, timeout=None, **kwargs):
-        """Single input: left-finger travel in metres (0 = closed, model.gripper.travel_m = fully open)."""
-        state = await asyncio.to_thread(self._state)
-        return [self.travel_m_from_deg(math.degrees(state.pos))]
+        return []  # 0 DoF: see kinematics.gripper_urdf
 
     async def go_to_inputs(self, values, *, extra=None, timeout=None, **kwargs):
-        if len(values) != 1:
-            raise ValueError(f"expected 1 input (finger travel in metres), got {len(values)}")
-        await asyncio.to_thread(self._move_until_settled, self.deg_from_travel_m(values[0]))
+        if len(values) != 0:
+            raise ValueError(f"the gripper's model has no DoF; expected no inputs, got {len(values)}")
 
     async def do_command(self, command: Mapping[str, Any], *, timeout=None, **kwargs) -> Mapping[str, Any]:
         result: Dict[str, Any] = {}
