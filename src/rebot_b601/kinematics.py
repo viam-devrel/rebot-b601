@@ -26,7 +26,11 @@ from viam.proto.common import Geometry, KinematicsFileFormat, Mesh, Pose, Rectan
 
 from . import spatial
 
-COLLISION_MODES = ("primitives", "meshes", "none")
+# "hulls" serves assets/<variant>/hulls/: low-poly slab hulls that enclose the vendor meshes. They plan
+# about as fast as "primitives" without the boxes' false self-collisions (link5 sits inside link3's
+# fork, so any box around link3 swallows the wrist). "meshes" serves the ~3000-face decimated
+# meshes, which are tight but slow the planner by an order of magnitude.
+COLLISION_MODES = ("primitives", "meshes", "hulls", "none")
 
 _STL_CONTENT_TYPE = "stl"
 _GLB_CONTENT_TYPE = "model/gltf-binary"
@@ -54,12 +58,12 @@ def _collision_mesh(filename: str, rpy: Sequence[float] = (0.0, 0.0, 0.0)) -> ET
     return col
 
 
-def _mesh_filename(link: str) -> str:
-    return f"meshes/{link}.stl"
+def _mesh_filename(link: str, subdir: str = "meshes") -> str:
+    return f"{subdir}/{link}.stl"
 
 
-def _read_mesh(model: spatial.Model, key: str) -> Optional[bytes]:
-    path = model.assets_dir / "meshes" / f"{key}.stl"
+def _read_mesh(model: spatial.Model, key: str, subdir: str = "meshes") -> Optional[bytes]:
+    path = model.assets_dir / subdir / f"{key}.stl"
     return path.read_bytes() if path.exists() else None
 
 
@@ -105,9 +109,9 @@ def arm_kinematics(
             if prim:
                 link_el.append(_collision_box(prim["center"], prim["size"]))
         else:
-            data = _read_mesh(model, asset_key)
+            data = _read_mesh(model, asset_key, mode)
             if data is not None:
-                filename = _mesh_filename(asset_key)
+                filename = _mesh_filename(asset_key, mode)
                 link_el.append(_collision_mesh(filename))
                 meshes[filename] = Mesh(content_type=_STL_CONTENT_TYPE, mesh=data)
     ET.indent(tree, space="  ")
@@ -236,9 +240,9 @@ def gripper_urdf(model: spatial.Model, mode: str = "primitives") -> Tuple[bytes,
         link = ET.SubElement(robot, "link", name=name)
         if mode == "none":
             return
-        data = _read_mesh(model, asset) if mode == "meshes" else None
+        data = _read_mesh(model, asset, mode) if mode in ("meshes", "hulls") else None
         if data is not None:
-            filename = _mesh_filename(asset)
+            filename = _mesh_filename(asset, mode)
             link.append(_collision_mesh(filename, rpy))
             meshes[filename] = Mesh(content_type=_STL_CONTENT_TYPE, mesh=data)
             return

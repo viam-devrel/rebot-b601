@@ -7,6 +7,11 @@
   servicer: 0.85 serves `MoveThroughJointPositions`, its streamed variant and `Get3DModels` itself.
 
 ### Added
+- `collision_geometry: "hulls"` for the arm and gripper: per link, one or two convex hulls (two slabs
+  cut across the link) that enclose the original vendor mesh, about 250 faces each. Offline, on both
+  variants, they planned every 3-degree teleop step at a 2 ms median with no false link3/link5
+  self-collision; one box per link flags that pair in ~85% of poses, which stopped live teleop.
+  Built by `tools/build_assets.py --hulls-only`.
 - Arm `SetManualMode` / `GetManualMode`. `enabled_for` limits a manual session; when it expires
   the arm restores its position hold. The `manual_mode` DoCommand is unchanged.
 - Arm `GetProperties`: manual mode is supported; cartesian commands are reported only when a

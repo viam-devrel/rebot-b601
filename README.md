@@ -118,7 +118,7 @@ that is licensed that way and is the DM source. Confirm this with Seeed before a
 | `bad_joints` | [int] | `[]` | Joint indices (0–5) to hold at their current position; excluded from targets and limit checks |
 | `tolerance_deg` | number | `2.0` | Settle tolerance for blocking moves |
 | `motion` | string | unset | Name of a motion service (usually `"builtin"`) used by `move_to_position` |
-| `collision_geometry` | string | `"primitives"` | Collision bodies in the served URDF: `"primitives"` (one box per link), `"meshes"` (decimated vendor STLs), or `"none"` |
+| `collision_geometry` | string | `"primitives"` | Collision bodies in the served URDF: `"primitives"` (one box per link), `"hulls"` (low-poly hulls that enclose the vendor meshes; recommended for motion planning and teleop), `"meshes"` (decimated vendor STLs, accurate but slow to plan with), or `"none"`. One box cannot follow link3's fork, so `"primitives"` reports link3 touching link5 in most poses and the planner refuses moves that are fine; `"hulls"` plans as fast without those false collisions |
 | `torque_limit_nm` | number or [6] | unset | Software collision stop: abort and hold when a joint's measured torque exceeds this for `torque_trip_polls` consecutive polls. Works on RS: a holding joint reports 1–2 Nm; torque reads 0 only while the motor is unpowered or known by position alone |
 | `torque_trip_polls` | int | `3` | Consecutive over-limit polls (at 10 Hz) that count as a collision |
 | `temperature_warn_c` | number | `60` | Log a warning when a motor is at or above this temperature |

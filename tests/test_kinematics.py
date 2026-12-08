@@ -70,6 +70,32 @@ def test_meshes_mode_returns_mesh_map_keyed_by_filename(model):
 
 
 @pytest.mark.parametrize("model", BOTH)
+def test_hulls_mode_serves_low_poly_meshes_that_enclose_the_link(model):
+    """Every arm link gets a hull from hulls/ with far fewer faces than meshes/, and each hull spans
+    the ORIGINAL vendor mesh's bounding box (primitives.json), the cheap check that the slabs were
+    clipped to the right side. meshes/ is no reference for containment: quadric decimation bulges up
+    to ~3 mm past the original surface."""
+    import io
+
+    import numpy as np
+    import trimesh
+
+    _, data, hulls = kinematics.arm_kinematics(model, "hulls")
+    _, _, meshes = kinematics.arm_kinematics(model, "meshes")
+    root = ET.fromstring(data)
+    assert {m.get("filename") for m in root.iter("mesh")} == set(hulls)
+    assert {k.replace("hulls/", "meshes/") for k in hulls} == set(meshes)
+    for name, h in hulls.items():
+        hull = trimesh.load(io.BytesIO(h.mesh), file_type="stl")
+        mesh = trimesh.load(io.BytesIO(meshes[name.replace("hulls/", "meshes/")].mesh), file_type="stl")
+        assert len(hull.faces) < len(mesh.faces) / 1.5, name
+        box = model.primitives[name[len("hulls/") : -len(".stl")]]
+        lo = np.array(box["center"]) - np.array(box["size"]) / 2
+        hi = np.array(box["center"]) + np.array(box["size"]) / 2
+        assert (hull.bounds[0] <= lo + 1e-5).all() and (hull.bounds[1] >= hi - 1e-5).all(), name
+
+
+@pytest.mark.parametrize("model", BOTH)
 def test_none_mode_has_no_collision(model):
     assert _links_with_collision(kinematics.arm_kinematics(model, "none")[1]) == set()
 
