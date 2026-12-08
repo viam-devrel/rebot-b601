@@ -32,6 +32,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The runner's own python3 is 3.14, which motorbridge has no wheel for; run.sh
+      # picks python3.13..3.10 when present, as on a Pi or Jetson.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: astral-sh/setup-uv@v5
       - name: run.sh --check (uv)
         run: ./run.sh --check
