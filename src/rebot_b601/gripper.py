@@ -723,6 +723,24 @@ class B601Gripper(Gripper, EasyResource):
                     target = float(arg)
                 pos = await asyncio.to_thread(self._move_until_settled, target)
                 result[name] = {"pos_deg": pos, "open_fraction": self.fraction_from_deg(pos)}
+            elif name == "set_pct":
+                # 0 (closed) .. 100 (open), clamped: viam:teleop's command mode sends
+                # {"set_pct": "$pct"} whenever the leader's grip moves. DM takes the whole move in
+                # one frame, so it is sent and the call returns; waiting for the jaw (0.2 s at
+                # least) would leave it trailing the hand. RS has to stream setpoints, so it
+                # blocks; the next command cancels the move in flight.
+                target = self._clamp_deg(self.deg_from_fraction(float(arg) / 100.0))
+                if self.variant == "rs":
+                    await asyncio.to_thread(self._move_until_settled, target)
+                else:
+
+                    def _send(target=target):
+                        with self.ops.new():
+                            self._send_target(target)
+
+                    await asyncio.to_thread(_send)
+                self._holding = False
+                result[name] = {"target_deg": target, "open_fraction": self.fraction_from_deg(target)}
             elif name in ("set_speed", "set_gripper_speed"):
                 # RS needs no write: the next move's setpoint spacing is the speed.
                 self.speed_deg_s = self._clamp_speed(float(arg))

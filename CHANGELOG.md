@@ -15,6 +15,9 @@
   servicer: 0.85 serves `MoveThroughJointPositions`, its streamed variant and `Get3DModels` itself.
 
 ### Added
+- Gripper `{"set_pct": 0..100}` DoCommand: open to a percentage. DM sends the move and returns at
+  once, so `viam:teleop`'s `command` mode (`"follower_gripper_command": {"set_pct": "$pct"}`) can
+  drive the jaw continuously from a leader's grip instead of `open_close`'s two positions.
 - `collision_geometry: "hulls"` for the arm and gripper: per link, one or two convex hulls (two slabs
   cut across the link) that enclose the original vendor mesh, about 250 faces each. Offline, on both
   variants, they planned every 3-degree teleop step at a 2 ms median with no false link3/link5

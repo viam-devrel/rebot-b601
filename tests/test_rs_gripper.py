@@ -335,3 +335,12 @@ async def test_rs_move_survives_a_mechpos_timeout(rs_gripper):
     motor.robstride_get_param_f32 = flaky
     pos = await asyncio.to_thread(g._move_until_settled, g.open_deg)
     assert pos == pytest.approx(g.open_deg, abs=2.0)
+
+
+async def test_rs_set_pct_streams_the_move(rs_gripper, monkeypatch):
+    """RS cannot take a move in one frame, so set_pct runs the streamed move (and blocks)."""
+    g, _ = rs_gripper
+    moves = []
+    monkeypatch.setattr(g, "_move_until_settled", lambda deg, *a, **k: moves.append(deg))
+    out = await g.do_command({"set_pct": 100})
+    assert moves == [pytest.approx(g.open_deg)] and out["set_pct"]["target_deg"] == pytest.approx(g.open_deg)

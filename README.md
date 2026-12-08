@@ -312,11 +312,22 @@ Gripper:
 |---|---|
 | `{"get": true}` | Motor degrees and open fraction (0 closed, 1 open) |
 | `{"set": -135}` / `{"set": {"fraction": 0.5}}` | Move to a motor angle or an open fraction and wait for stall/arrival |
+| `{"set_pct": 50}` | Open to a percentage, 0 (closed) to 100 (open), clamped. dm sends the move and returns without waiting, so a teleop leader's grip can drive it continuously; rs runs the streamed move. See below |
 | `{"set_speed": 500}` / `{"get_speed": true}` | Gripper speed, deg/s |
 | `{"set_force": 0.2}` / `{"get_force": true}` | Grip force ratio `(0, 1]` (also `set_torque`/`get_torque`). dm only; refused on rs |
 | `{"grab_with_force": {"position": 0, "speed": 800, "force": 0.5}}` | One-shot grab with explicit target, speed, and force; `fraction` may replace `position`. dm only; refused on rs |
 | `{"status": true}` (also `raw_state`, `health`) | Decoded status, position, temperatures, open fraction, holding flag |
 | `{"torque": "disable"}` / `{"clear_errors": true}` / `{"set_zero_position": true}` | As for the arm |
+
+To follow a leader's grip with `viam:teleop:leader-follower` (or `clutch`), use its `command` mode
+so the jaw opens as far as the leader's grip does, rather than `open_close`, which only snaps it
+open above 60 % and shut below 40 %:
+
+```json
+"follower_gripper": "b601-gripper",
+"follower_gripper_mode": "command",
+"follower_gripper_command": { "set_pct": "$pct" }
+```
 
 ### Manual mode
 

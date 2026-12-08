@@ -30,6 +30,20 @@ async def test_grab_detects_object_by_stall(gripper):
     assert status.is_holding_something and math.isclose(status.meta["stall_position_deg"], -120.0, abs_tol=2.0)
 
 
+async def test_set_pct_follows_a_teleop_leader_without_waiting(gripper, monkeypatch):
+    """viam:teleop's command mode sends {"set_pct": <0..100 opening>} whenever the leader's grip
+    moves 3 %. DM takes position, speed and force in one frame, so the jaw is commanded and the
+    call returns at once: waiting for it to settle (0.2 s minimum) would leave it trailing the hand."""
+    g, motor = gripper
+    monkeypatch.setattr(g, "_move_until_settled", lambda *a, **k: pytest.fail("set_pct waited on DM"))
+    out = await g.do_command({"set_pct": 50})
+    half = (g.open_deg + g.closed_deg) / 2
+    assert out["set_pct"]["target_deg"] == pytest.approx(half)
+    assert math.degrees(motor.commands[-1][1]) == pytest.approx(half)
+    assert (await g.do_command({"set_pct": 150}))["set_pct"]["target_deg"] == pytest.approx(g.open_deg)
+    assert (await g.do_command({"set_pct": -5}))["set_pct"]["target_deg"] == pytest.approx(g.closed_deg)
+
+
 async def test_gripper_has_no_kinematic_inputs(gripper):
     """0 DoF: motion never plans or drives the jaw; open/grab do."""
     g, motor = gripper
