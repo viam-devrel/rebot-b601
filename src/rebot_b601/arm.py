@@ -325,6 +325,10 @@ class B601Arm(Arm, EasyResource):
                                 raise
                             time.sleep(_SETTLE_SEC)
                     if self.bus.vendor == "robstride":
+                        # A RobStride drops to reset when its run mode changes, so enable
+                        # again: otherwise manual mode (MIT) was limp and the arm ignored
+                        # every setpoint after it (bench 2026-12-08).
+                        motor.enable()
                         # RobStride motors stream status frames (and so fill get_state)
                         # only once asked to; without this, every read is a param round-trip.
                         motor.robstride_set_active_report(True)

@@ -369,6 +369,7 @@ class B601Gripper(Gripper, EasyResource):
                             raise
                         time.sleep(_SETTLE_SEC)
                 if rs:
+                    motor.enable()  # a RobStride drops to reset when its run mode changes
                     # RobStride motors stream status frames (and so fill get_state)
                     # only once asked to; without this, every read is a param round-trip.
                     motor.robstride_set_active_report(True)

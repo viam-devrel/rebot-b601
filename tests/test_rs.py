@@ -337,6 +337,19 @@ def test_monitor_tick_ignores_position_only_states_directly(factory, monkeypatch
     assert trip_counts == [2] * 6
 
 
+async def test_rs_motors_stay_enabled_across_manual_mode(factory):
+    # A RobStride drops to reset when its run mode changes, so enabling before the
+    # mode switch left the arm limp in manual mode and dead after it (bench 2026-12-08).
+    arm = B601Arm.new(make_config("arm", **RS), {})
+    motors = [factory.latest.motors[c] for c in ARM_CAN_IDS]
+    assert all(m.enabled for m in motors)
+    await arm.set_manual_mode(True)
+    assert all(m.enabled for m in motors), "limp in manual mode"
+    await arm.set_manual_mode(False)
+    assert all(m.enabled for m in motors), "disabled after manual mode"
+    assert (await arm.do_command({"health": True}))["health"]["joint1"]["mode"] == "run"
+
+
 async def test_rs_manual_mode_has_no_gravity_feedforward(factory):
     arm = B601Arm.new(make_config("arm", **dict(RS, gravity_scale=1.0)), {})
     assert arm.gravity_scale == 0.0

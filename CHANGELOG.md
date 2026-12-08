@@ -32,6 +32,10 @@
   `motion` service is configured.
 
 ### Fixed
+- B601-RS: manual mode left the arm limp, and every move after it did nothing except log a settle
+  timeout. A RobStride drops to reset (disabled) when its run mode changes, and the module enabled
+  each motor before switching it between MIT and position mode. The arm and gripper now enable
+  RobStride motors again after the mode switch.
 - A streamed move now fails mid-stream on a fault instead of only when the stream closes, and a
   `stop` while the client pauses between batches no longer hangs.
 - Aborting a streamed move no longer cancels an unrelated move that holds the arm.

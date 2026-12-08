@@ -95,6 +95,10 @@ class FakeMotor:
         if self.mode_failures > 0:
             self.mode_failures -= 1
             raise RuntimeError("mode not settled")
+        if self.vendor == "robstride" and mode != self.mode and self.enabled:
+            # Bench 2026-12-08 (B601-RS): changing a RobStride's run mode leaves it in
+            # reset (disabled); it reports mode "reset" and ignores setpoints until enabled.
+            self.disable()
         self.mode = mode
 
     def send_pos_vel(self, pos, vel):
