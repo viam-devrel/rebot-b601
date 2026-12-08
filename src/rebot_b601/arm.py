@@ -76,6 +76,9 @@ _RS_MOVING_VEL_RAD_S = math.inf
 _DEFAULT_TOLERANCE_DEG = 2.0
 _SETTLE_POLL_SEC = 0.05
 _POST_STREAM_SETTLE_S = 2.0  # the last setpoint is the target; the arm only needs to close the tracking gap
+# A settle timeout fails the move when a joint is this far off AND covered less than half its travel.
+# RS in pos_vel routinely stops ~3 deg short, which stays a warning.
+_INCOMPLETE_MIN_ERROR_DEG = 5.0
 _WARN_INTERVAL_S = 30.0
 
 
@@ -86,6 +89,10 @@ def _as_list(value, n: int, name: str) -> List[float]:
     if len(values) != n:
         raise ValueError(f"'{name}' must be a number or a list of {n} numbers")
     return values
+
+
+class MoveIncompleteError(RuntimeError):
+    """A move timed out with a joint far from its target and well short of its travel."""
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
@@ -407,9 +414,11 @@ class B601Arm(Arm, EasyResource):
 
     def _check_ready(self, states: Dict[int, Any], auto_clear: bool = True):
         """Decode motor faults before a move. Transient faults are cleared once;
-        hard faults raise MotorFault; hot motors raise OverTemperatureError."""
+        hard faults raise MotorFault; hot motors raise OverTemperatureError. A RobStride
+        found in reset while torque should be on is re-enabled once."""
         cleared = False
         unchecked: List[str] = []  # joints known only by position this poll
+        in_reset: List[str] = []
         for i, cid in enumerate(ARM_CAN_IDS):
             s = states.get(cid)
             if s is None:
@@ -419,6 +428,11 @@ class B601Arm(Arm, EasyResource):
                 # No status frame: fault and temperature are unknown, not zero. The move
                 # goes ahead on position alone; say so where the decision is made.
                 unchecked.append(JOINT_NAMES[i])
+                continue
+            if health.mode == "reset" and self._torque_enabled:
+                # Disabled although the module enabled it (a run-mode change or a power blip):
+                # it would ignore every setpoint (bench 2026-12-08).
+                in_reset.append(JOINT_NAMES[i])
                 continue
             if health.fault:
                 if health.transient and auto_clear:
@@ -440,7 +454,14 @@ class B601Arm(Arm, EasyResource):
                 "moving without fault/temperature/torque checks on %s (no status frames)",
                 ", ".join(unchecked),
             )
-        if cleared:
+        if in_reset:
+            if not auto_clear:
+                raise RuntimeError(
+                    f"{', '.join(in_reset)} still in reset (disabled) after re-enabling; check motor power, "
+                    'then send {"torque": "enable"}'
+                )
+            LOGGER.warning("%s in reset (disabled) although torque is on; re-enabling", ", ".join(in_reset))
+        if cleared or in_reset:
             time.sleep(_SETTLE_SEC)
             self._configure_motors()
             self._check_ready(self._read_states(), auto_clear=False)
@@ -544,7 +565,14 @@ class B601Arm(Arm, EasyResource):
         max_delta = max(abs(t - c) for t, c in zip(targets, current))
         return max(2.0, 3.0 * max_delta / max(min(opts.vmax_deg_s), 1.0))
 
-    def _wait_settle(self, targets: Sequence[float], cancel: threading.Event, timeout: float, trip_counts: List[int]):
+    def _wait_settle(
+        self,
+        targets: Sequence[float],
+        cancel: threading.Event,
+        timeout: float,
+        trip_counts: List[int],
+        start: Optional[Sequence[float]] = None,
+    ):
         deadline = time.monotonic() + timeout
         current = list(targets)
         while time.monotonic() < deadline:
@@ -556,11 +584,19 @@ class B601Arm(Arm, EasyResource):
             if all(abs(t - c) <= self.tolerance_deg for t, c in zip(targets, current)):
                 return
             time.sleep(_SETTLE_POLL_SEC)
-        LOGGER.warning(
-            "move timed out after %.1fs; position error %s deg",
-            timeout,
-            [round(t - c, 2) for t, c in zip(targets, current)],
-        )
+        errors = [t - c for t, c in zip(targets, current)]
+        if start is not None:
+            stuck = [
+                f"{JOINT_NAMES[i]} is {abs(e):.1f} deg short (moved {abs(c - s):.1f} of {abs(t - s):.1f} deg)"
+                for i, (t, c, s, e) in enumerate(zip(targets, current, start, errors))
+                if abs(e) > max(_INCOMPLETE_MIN_ERROR_DEG, 0.5 * abs(t - s))  # NaN (no reading) never trips
+            ]
+            if stuck:
+                raise MoveIncompleteError(
+                    f"move did not arrive after {timeout:.1f}s: {'; '.join(stuck)}. A disabled motor or an "
+                    'obstruction would do this; check {"health": true}'
+                )
+        LOGGER.warning("move timed out after %.1fs; position error %s deg", timeout, [round(e, 2) for e in errors])
 
     def _stream_setpoints(
         self, timed_points: Iterable[Tuple[float, Sequence[float]]], opts: MoveOptions, cancel: threading.Event
@@ -616,9 +652,11 @@ class B601Arm(Arm, EasyResource):
                         return
                     self._send_targets_deg(tgt, opts.vmax_deg_s)
                     if len(targets) > 1 or opts.wait_at_end:
-                        self._wait_settle(tgt, cancel, self._settle_timeout(tgt, current, opts), trip_counts)
+                        timeout = self._settle_timeout(tgt, current, opts)
+                        self._wait_settle(tgt, cancel, timeout, trip_counts, start=current)
                     current = tgt
                 return
+            start = current
             steps = plan(current, targets, opts)
             dt = 1.0 / opts.hz
             timed = (((k + 1) * dt, q) for k, q in enumerate(steps))
@@ -626,7 +664,7 @@ class B601Arm(Arm, EasyResource):
             if cancel.is_set():
                 return
             if opts.wait_at_end:
-                self._wait_settle(final, cancel, _POST_STREAM_SETTLE_S, trip_counts)
+                self._wait_settle(final, cancel, _POST_STREAM_SETTLE_S, trip_counts, start=start)
 
     def _stop_now(self):
         self.ops.cancel_current()
@@ -1028,7 +1066,7 @@ class StreamedMove:
 
                 last, trip_counts = self.arm._stream_setpoints(checked(), self.opts, cancel)
                 if last is not None and self.opts.wait_at_end and not cancel.is_set():
-                    self.arm._wait_settle(last, cancel, _POST_STREAM_SETTLE_S, trip_counts)
+                    self.arm._wait_settle(last, cancel, _POST_STREAM_SETTLE_S, trip_counts, start=current)
                 if cancel.is_set() and not self._aborted:
                     raise OperationCancelled("streamed move cancelled by another operation (stop or a new move)")
         except BaseException as exc:  # surfaced through raise_if_failed / finish

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- A move that never arrives now fails with `MoveIncompleteError` instead of returning as if it had
+  and only logging a settle timeout. It fails when a joint ends more than 5° off and covers less than
+  half its travel. Falling a few degrees short, as RS in `pos_vel` does, is still only a warning.
+- B601-RS: before each move, motors found in `reset` (disabled) while torque should be on are
+  re-enabled, with a warning. If a motor stays in `reset`, the move is refused with an error that
+  names the joints and says to check motor power.
+
 ## 0.6.0 (2026-12-08)
 
 ### Changed
