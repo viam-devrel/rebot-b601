@@ -26,7 +26,12 @@ from viam.proto.common import Geometry, KinematicsFileFormat, Mesh, Pose, Rectan
 
 from . import spatial
 
-COLLISION_MODES = ("primitives", "meshes", "none")
+# "hulls" serves assets/<variant>/hulls/: low-poly slab hulls that enclose the vendor meshes. They plan
+# about as fast as "primitives" without the boxes' false self-collisions (link5 sits inside link3's
+# fork, so any box around link3 swallows the wrist). "meshes" serves the ~3000-face decimated
+# meshes, which are tight but slow the planner by an order of magnitude.
+COLLISION_MODES = ("primitives", "meshes", "hulls", "none")
+DEFAULT_COLLISION_MODE = "hulls"
 
 _STL_CONTENT_TYPE = "stl"
 _GLB_CONTENT_TYPE = "model/gltf-binary"
@@ -54,12 +59,12 @@ def _collision_mesh(filename: str, rpy: Sequence[float] = (0.0, 0.0, 0.0)) -> ET
     return col
 
 
-def _mesh_filename(link: str) -> str:
-    return f"meshes/{link}.stl"
+def _mesh_filename(link: str, subdir: str = "meshes") -> str:
+    return f"{subdir}/{link}.stl"
 
 
-def _read_mesh(model: spatial.Model, key: str) -> Optional[bytes]:
-    path = model.assets_dir / "meshes" / f"{key}.stl"
+def _read_mesh(model: spatial.Model, key: str, subdir: str = "meshes") -> Optional[bytes]:
+    path = model.assets_dir / subdir / f"{key}.stl"
     return path.read_bytes() if path.exists() else None
 
 
@@ -105,9 +110,9 @@ def arm_kinematics(
             if prim:
                 link_el.append(_collision_box(prim["center"], prim["size"]))
         else:
-            data = _read_mesh(model, asset_key)
+            data = _read_mesh(model, asset_key, mode)
             if data is not None:
-                filename = _mesh_filename(asset_key)
+                filename = _mesh_filename(asset_key, mode)
                 link_el.append(_collision_mesh(filename))
                 meshes[filename] = Mesh(content_type=_STL_CONTENT_TYPE, mesh=data)
     ET.indent(tree, space="  ")
@@ -212,10 +217,16 @@ def gripper_base_box(model: spatial.Model) -> Optional[Tuple[List[float], List[f
     return _aabb(corners)
 
 
-def gripper_urdf(model: spatial.Model, mode: str = "primitives") -> Tuple[bytes, Dict[str, Mesh]]:
-    """A one-DoF gripper model: base + left finger on a prismatic joint. Root frame = the
-    arm's tool mount, which is where the served arm chain ends, so configure the gripper with
-    the arm as frame parent and zero translation.
+def gripper_urdf(model: spatial.Model, mode: str = "primitives") -> bytes:
+    """A 0-DoF gripper model: base + left finger on fixed joints. Root frame = the arm's tool
+    mount, which is where the served arm chain ends, so configure the gripper with the arm as
+    frame parent and zero translation.
+
+    No DoF, so the motion service never plans or drives the jaw: with the finger as a prismatic
+    joint, IK used it as a free joint (teleop nudged the jaw every step, fighting open/close) and
+    every teleop step waited on the gripper's GoToInputs. open/grab drive the jaw. Each finger's
+    box therefore covers its whole travel, so the planner sees the jaw at any width. Boxes in
+    every mode but "none": a mesh fixed at one width would not.
 
     Every joint here carries translation only, so gripper_base and finger_left_link keep the
     tool mount's axes and the component's pose in world means something next to the arm's. The
@@ -229,22 +240,7 @@ def gripper_urdf(model: spatial.Model, mode: str = "primitives") -> Tuple[bytes,
     obey the RDK's one-leaf and one-collision-per-link rules, GetGeometries need not.
     """
     robot = ET.Element("robot", name="rebot_b601_gripper")
-    meshes: Dict[str, Mesh] = {}
     g = model.gripper
-
-    def add_link(name: str, asset: str, rot, rpy: Sequence[float]):
-        link = ET.SubElement(robot, "link", name=name)
-        if mode == "none":
-            return
-        data = _read_mesh(model, asset) if mode == "meshes" else None
-        if data is not None:
-            filename = _mesh_filename(asset)
-            link.append(_collision_mesh(filename, rpy))
-            meshes[filename] = Mesh(content_type=_STL_CONTENT_TYPE, mesh=data)
-            return
-        prim = model.primitives.get(asset)
-        if prim:
-            link.append(_collision_box(spatial.rotate(rot, prim["center"]), prim["size"], rpy))
 
     mount_joint = model.chain[-1]  # end_joint: the tool mount -> mount plate transform
     mount_rot = spatial._rot_rpy(*mount_joint.rpy)
@@ -269,27 +265,29 @@ def gripper_urdf(model: spatial.Model, mode: str = "primitives") -> Tuple[bytes,
     if box:
         center, size = box
         base.append(_collision_box(spatial.rotate(mount_rot, center), size, mount_joint.rpy))
-    add_link("finger_left_link", g.left_key, finger_rot, finger_rpy)
+    finger = ET.SubElement(robot, "link", name="finger_left_link")
+    prim = model.primitives.get(g.left_key)
+    if prim and mode != "none":
+        # The finger at travel 0, its box stretched along the travel axis to fully open.
+        axis_i = max(range(3), key=lambda i: abs(g.axis[i]))
+        center = [c + a * g.travel_m / 2 for c, a in zip(prim["center"], g.axis)]
+        size = list(prim["size"])
+        size[axis_i] += g.travel_m
+        finger.append(_collision_box(spatial.rotate(finger_rot, center), size, finger_rpy))
 
-    j = ET.SubElement(robot, "joint", name="finger_left", type="prismatic")
-    # Offset and travel axis expressed in the tool mount's frame, the frame both links now use.
+    j = ET.SubElement(robot, "joint", name="finger_left", type="fixed")
+    # Offset expressed in the tool mount's frame, the frame both links now use.
     ET.SubElement(j, "origin", xyz=_fmt(spatial.rotate(mount_rot, lxyz)), rpy="0 0 0")
     ET.SubElement(j, "parent", link="gripper_base")
     ET.SubElement(j, "child", link="finger_left_link")
-    ET.SubElement(j, "axis", xyz=_fmt(spatial.rotate(finger_rot, g.axis)))
-    ET.SubElement(j, "limit", lower="0", upper=f"{g.travel_m}", effort="8", velocity="0.08")
 
     tree = ET.ElementTree(robot)
     ET.indent(tree, space="  ")
-    return ET.tostring(robot, encoding="utf-8", xml_declaration=True), meshes
+    return ET.tostring(robot, encoding="utf-8", xml_declaration=True)
 
 
 def gripper_kinematics(model: spatial.Model, mode: str = "primitives"):
-    data, meshes = gripper_urdf(model, mode)
-    fmt = KinematicsFileFormat.KINEMATICS_FILE_FORMAT_URDF
-    if meshes:
-        return (fmt, data, meshes)
-    return (fmt, data)
+    return (KinematicsFileFormat.KINEMATICS_FILE_FORMAT_URDF, gripper_urdf(model, mode))
 
 
 def gripper_geometries(model: spatial.Model, finger_travel_m: float) -> List[Geometry]:

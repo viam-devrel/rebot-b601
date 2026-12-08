@@ -8,11 +8,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from viam.proto.app.robot import ComponentConfig  # noqa: E402
 from viam.utils import dict_to_struct  # noqa: E402
 
-from src.rebot_b601 import arm_service  # noqa: E402
 from src.rebot_b601.bus import SharedBus  # noqa: E402
 from tests.fake_bus import FakeFactory  # noqa: E402
-
-arm_service.install()
 
 
 @pytest.fixture

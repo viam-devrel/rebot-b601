@@ -34,6 +34,9 @@ attribution.
 
 ## Generated files
 
+`hulls/<link>.stl` are derived from the same collision meshes: convex hulls of the mesh, or of two
+slabs of it, enclosing the original geometry (`tools/build_assets.py --hulls-only`).
+
 | File | Size | Notes |
 |---|---:|---|
 | `meshes/base_link.stl` | 146.8 KB | decimated from meshes/shared/base_link.STL |

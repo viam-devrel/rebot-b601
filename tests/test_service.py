@@ -1,9 +1,9 @@
-"""The servicer swap and the RPC handlers the SDK lacks."""
+"""The stock viam-sdk arm servicer driving B601Arm (0.85+ serves every RPC we need)."""
 
 import math
 
 from google.protobuf.duration_pb2 import Duration
-from viam.components.arm import Arm
+from viam.components.arm.service import ArmRPCService
 from viam.proto.common import Get3DModelsRequest
 from viam.proto.component.arm import (
     JointPositions,
@@ -12,10 +12,8 @@ from viam.proto.component.arm import (
     MoveThroughJointPositionsStreamedRequest,
     TrajectoryPoint,
 )
-from viam.resource.registry import Registry
 from viam.utils import dict_to_struct
 
-from src.rebot_b601 import arm_service
 from src.rebot_b601.arm import B601Arm
 
 
@@ -27,46 +25,17 @@ class FakeStream:
         self.metadata = {}
 
     async def recv_message(self):
-        return self._requests.pop(0)
+        # The stock handlers read until None (end of the client stream).
+        return self._requests.pop(0) if self._requests else None
 
     async def send_message(self, msg):
         self.sent.append(msg)
 
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        if not self._requests:
-            raise StopAsyncIteration
-        return self._requests.pop(0)
-
-
-class FakeManager:
-    def __init__(self, resources):
-        self._resources = resources
-
-    def get_resource(self, of_type, name):
-        return self._resources[name.name]
-
 
 def make_service(arm):
-    svc = arm_service.B601ArmRPCService.__new__(arm_service.B601ArmRPCService)
+    svc = ArmRPCService.__new__(ArmRPCService)
     svc.get_resource = lambda name: arm  # type: ignore[method-assign]
     return svc
-
-
-def test_registry_swap_is_installed_and_idempotent():
-    assert arm_service.installed()
-    arm_service.install()
-    reg = Registry.lookup_api(Arm.API)
-    assert reg.rpc_service is arm_service.B601ArmRPCService
-    # the swapped servicer still serves every RPC in the arm service mapping
-    mapping = arm_service.B601ArmRPCService.__mapping__
-    assert callable(mapping)
-    for rpc in ("MoveThroughJointPositions", "MoveThroughJointPositionsStreamed", "Get3DModels"):
-        assert getattr(arm_service.B601ArmRPCService, rpc) is not getattr(arm_service.ArmRPCService, rpc), (
-            f"{rpc} must be overridden"
-        )
 
 
 async def test_move_through_joint_positions_rpc(fast_arm):
@@ -120,11 +89,8 @@ async def test_get_3d_models_rpc(fast_arm):
     assert "link1" in stream.sent[0].models
 
 
-def test_module_entrypoint_installs_servicer(factory):
-    import importlib
+def test_arm_implements_every_abstract_method(factory):
+    import src.main  # noqa: F401  (registers the models)
 
-    import src.main  # noqa: F401
-
-    importlib.reload(src.main)
-    assert arm_service.installed()
+    assert not B601Arm.__abstractmethods__, f"unimplemented: {sorted(B601Arm.__abstractmethods__)}"
     assert str(B601Arm.MODEL) == "devrel:rebot-b601:arm"

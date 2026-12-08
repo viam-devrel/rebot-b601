@@ -118,7 +118,7 @@ that is licensed that way and is the DM source. Confirm this with Seeed before a
 | `bad_joints` | [int] | `[]` | Joint indices (0–5) to hold at their current position; excluded from targets and limit checks |
 | `tolerance_deg` | number | `2.0` | Settle tolerance for blocking moves |
 | `motion` | string | unset | Name of a motion service (usually `"builtin"`) used by `move_to_position` |
-| `collision_geometry` | string | `"primitives"` | Collision bodies in the served URDF: `"primitives"` (one box per link), `"meshes"` (decimated vendor STLs), or `"none"` |
+| `collision_geometry` | string | `"hulls"` | Collision bodies in the served URDF: `"hulls"` (low-poly hulls that enclose the vendor meshes), `"primitives"` (one box per link: the cheapest check), `"meshes"` (decimated vendor STLs, accurate but slow to plan with), or `"none"`. One box cannot follow link3's fork, so `"primitives"` reports link3 touching link5 in most poses and the planner refuses moves that are fine; `"hulls"` plans as fast without those false collisions |
 | `torque_limit_nm` | number or [6] | unset | Software collision stop: abort and hold when a joint's measured torque exceeds this for `torque_trip_polls` consecutive polls. Works on RS: a holding joint reports 1–2 Nm; torque reads 0 only while the motor is unpowered or known by position alone |
 | `torque_trip_polls` | int | `3` | Consecutive over-limit polls (at 10 Hz) that count as a collision |
 | `temperature_warn_c` | number | `60` | Log a warning when a motor is at or above this temperature |
@@ -150,7 +150,7 @@ The arm's model carries no tool geometry: a tool with no gripper component of it
 | `holding_threshold_deg` | number | `15` | Stall distance from fully closed that counts as "holding something". dm only |
 | `stall_polls` | int | `4` | Consecutive polls (at 20 Hz) that count as a stall: dm near-zero velocity, rs a position change under 0.5° *and* the streamed setpoints having run more than one tick's travel ahead of the jaw |
 | `move_timeout_s` | number | `6` | Give up waiting for a grab/open after this long. On rs it is slack past the planned duration of the move, not the whole budget: at 10 deg/s a full-travel move legitimately takes half a minute |
-| `collision_geometry` | string | `"primitives"` | Same options as the arm |
+| `collision_geometry` | string | `"hulls"` | `"none"` serves no collision bodies; any other value serves boxes covering each finger's full travel (the model has no moving joint for a mesh to follow) |
 | `reconnect` | bool | `true` | As for the arm |
 
 On the **B601-RS** the gripper is the same motor address, `0x07`, but a RobStride rs-00. RobStride has
@@ -312,11 +312,22 @@ Gripper:
 |---|---|
 | `{"get": true}` | Motor degrees and open fraction (0 closed, 1 open) |
 | `{"set": -135}` / `{"set": {"fraction": 0.5}}` | Move to a motor angle or an open fraction and wait for stall/arrival |
+| `{"set_pct": 50}` | Open to a percentage, 0 (closed) to 100 (open), clamped. dm sends the move and returns without waiting, so a teleop leader's grip can drive it continuously; rs runs the streamed move. See below |
 | `{"set_speed": 500}` / `{"get_speed": true}` | Gripper speed, deg/s |
 | `{"set_force": 0.2}` / `{"get_force": true}` | Grip force ratio `(0, 1]` (also `set_torque`/`get_torque`). dm only; refused on rs |
 | `{"grab_with_force": {"position": 0, "speed": 800, "force": 0.5}}` | One-shot grab with explicit target, speed, and force; `fraction` may replace `position`. dm only; refused on rs |
 | `{"status": true}` (also `raw_state`, `health`) | Decoded status, position, temperatures, open fraction, holding flag |
 | `{"torque": "disable"}` / `{"clear_errors": true}` / `{"set_zero_position": true}` | As for the arm |
+
+To follow a leader's grip with `viam:teleop:leader-follower` (or `clutch`), use its `command` mode
+so the jaw opens as far as the leader's grip does, rather than `open_close`, which only snaps it
+open above 60 % and shut below 40 %:
+
+```json
+"follower_gripper": "b601-gripper",
+"follower_gripper_mode": "command",
+"follower_gripper_command": { "set_pct": "$pct" }
+```
 
 ### Manual mode
 
@@ -340,9 +351,11 @@ collision boxes, meshes and GLBs; the arm picks the model from `variant`.
   In `meshes` mode the decimated STLs are shipped in the same response, so viam-server needs no files.
 - `get_geometries` returns the per-link bounding boxes posed by the current joint state.
 - `Get3DModels` returns per-link GLB visual meshes for the app's 3D view.
-- The gripper serves a one-DoF URDF: `tool_mount` -> `gripper_base` -> `finger_left_link` on a
-  prismatic joint. Its kinematic input is the left finger's travel in metres, 0 (closed) to the
-  variant's travel when open: 0.05 on DM, 0.0715 on RS.
+- The gripper serves a 0-DoF URDF: `tool_mount` -> `gripper_base` -> `finger_left_link`, all fixed
+  joints, so it has no kinematic inputs and the motion service never plans or drives the jaw; drive
+  it with open/grab. Each finger's box covers its whole travel (0.05 m on DM, 0.0715 m on RS), so
+  the planner sees the jaw at any width. For the same reason the gripper serves boxes in every
+  `collision_geometry` mode but `"none"`.
   Every joint in that model carries translation only, so `gripper_base` and `finger_left_link` keep
   the arm's tool-mount axes and the pose viam-server reports for the gripper component is the arm's
   frame, not an arbitrary vendor one -- `+z` is still the approach axis. The vendor rotations (the
@@ -460,8 +473,8 @@ The RDK's builtin motion service executes planned paths by calling the arm's
 `MoveThroughJointPositions` RPC (the RDK arm client's `GoToInputs` delegates to it with no
 fallback). The Python SDK 0.80.0 arm servicer does not implement that RPC, nor
 `MoveThroughJointPositionsStreamed` or `Get3DModels`, so any Python arm module gets UNIMPLEMENTED
-when the motion service runs a plan. This module now swaps in its own servicer
-(`src/rebot_b601/arm_service.py`) to provide them.
+when the motion service runs a plan. 0.2.0–0.5.x swapped in a patched servicer to provide them; from the next release the module
+requires viam-sdk 0.85, whose stock servicer implements all three.
 
 ### Feature comparison (v0.1.0 → v0.2.0)
 
@@ -483,7 +496,7 @@ when the motion service runs a plan. This module now swaps in its own servicer
 | Torque readout | `load` | `raw_state` | `load`, `status`, `raw_state` |
 | Gripper models | Two-finger, lite, vacuum, vacuum lite, F/T sensor | One parallel gripper | One parallel gripper (hardware has no others) |
 | Gripper force control | Set/get torque, grab with torque | Fixed config | `set_force`, `grab_with_force` |
-| Gripper geometry / kinematics | Yes | No | Yes (one prismatic DoF) |
+| Gripper geometry / kinematics | Yes | No | Yes (0 DoF) |
 | Gripper attaches to arm | `arm` dependency | Shared bus singleton | `arm` dependency + shared bus |
 | Vendor UI access | UFactory Studio proxy | n/a | n/a (no vendor UI) |
 | Build and release | Cloud build, deploy action, tests, lint | Hand-built tarball | Tests, lint, bootstrap check, tagged-release deploy |
@@ -499,5 +512,4 @@ firmware collision sensitivity, dedicated gripper bus.
 - Hardware validation of streamed moves, the software collision stop, the reconnect path, and
   manual mode. Everything in 0.2.0 was tested against the in-memory fake only.
 - Measuring the setpoint rate the 921600-baud bridge sustains and adjusting the `move_hz` default.
-- An upstream Python SDK change so the servicer swap can be removed.
 - Hardware variant detection: `variant` is set by hand today, and discovery finds DM boards only.

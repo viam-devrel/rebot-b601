@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.6.0 (2026-12-08)
+
+### Changed
+- The gripper's served model is 0-DoF: the finger joint is fixed and each finger's box covers its
+  whole travel. `get_current_inputs` returns `[]` and `go_to_inputs` takes no inputs. With the finger
+  as a prismatic joint, motion planning used the jaw as a free joint (teleop nudged it ~3 mm a step,
+  fighting open/close), and rdk's teleop executor waited on the gripper's `GoToInputs` every step,
+  whose 0.2 s start-up pause pinned leader-follower teleop at ~5 Hz. Drive the jaw with open/grab.
+  The gripper's `collision_geometry` now only switches between boxes and `"none"`.
+- `collision_geometry` now defaults to `"hulls"` (was `"primitives"`) on the arm and gripper. Set
+  `"primitives"` to keep one box per link.
+- Requires viam-sdk 0.85 (was capped below 0.82). The module no longer patches the SDK's arm
+  servicer: 0.85 serves `MoveThroughJointPositions`, its streamed variant and `Get3DModels` itself.
+- `run.sh` builds the venv on CPython 3.10-3.13 (with uv: `--python ">=3.10,<3.14"`; without:
+  the newest of `python3.13`..`python3.10`, else `python3`). motorbridge has no Linux/macOS wheel
+  for 3.14+, and its sdist needs a Rust build, so a host whose default Python is newer failed to start.
+
+### Added
+- Gripper `{"set_pct": 0..100}` DoCommand: open to a percentage. DM sends the move and returns at
+  once, so `viam:teleop`'s `command` mode (`"follower_gripper_command": {"set_pct": "$pct"}`) can
+  drive the jaw continuously from a leader's grip instead of `open_close`'s two positions.
+- `collision_geometry: "hulls"` for the arm and gripper: per link, one or two convex hulls (two slabs
+  cut across the link) that enclose the original vendor mesh, about 250 faces each. Offline, on both
+  variants, they planned every 3-degree teleop step at a 2 ms median with no false link3/link5
+  self-collision; one box per link flags that pair in ~85% of poses, which stopped live teleop.
+  Built by `tools/build_assets.py --hulls-only`.
+- Arm `SetManualMode` / `GetManualMode`. `enabled_for` limits a manual session; when it expires
+  the arm restores its position hold. The `manual_mode` DoCommand is unchanged.
+- Arm `GetProperties`: manual mode is supported; cartesian commands are reported only when a
+  `motion` service is configured.
+
+### Fixed
+- The module exits at once on SIGTERM. On Python 3.12+ it waited for viam-server to drop its
+  connection, which viam-server only does after the 10 s stop timeout and a SIGKILL, so every
+  reconfigure, restart and shutdown took 10 s. `src/main.py` closes client connections once the
+  server closes (as the upstream fix does), until viam-sdk ships viamrobotics/viam-python-sdk#1326.
+- B601-RS: manual mode left the arm limp, and every move after it did nothing except log a settle
+  timeout. A RobStride drops to reset (disabled) when its run mode changes, and the module enabled
+  each motor before switching it between MIT and position mode. The arm and gripper now enable
+  RobStride motors again after the mode switch.
+- A streamed move now fails mid-stream on a fault instead of only when the stream closes, and a
+  `stop` while the client pauses between batches no longer hangs.
+- Aborting a streamed move no longer cancels an unrelated move that holds the arm.
+- B601-DM: the arm's kinematics now carry its soft joint limits, as RS already did. The DM URDF
+  caps joints 2 and 3 at exactly 0 and the arm rests just above it, so the motion planner (and
+  `viam:teleop`) found no IK solution from where the arm stood.
+
 ## 0.5.1 (2026-12-02)
 
 ### Fixed

@@ -24,11 +24,10 @@ force is capped by ``limit_cur``, an absolute current limit set by the
 and ignores ``torque_ratio``. Force commands and holding detection are still not
 available there.
 
-Kinematic inputs (``get_current_inputs``/``go_to_inputs``) are the left
-finger's travel in metres (0 = closed, ``model.gripper.travel_m`` = fully
-open), matching the one prismatic joint in the URDF served by
-``get_kinematics``. Motor degrees are still available through the
-``get``/``set`` DoCommands.
+The model served by ``get_kinematics`` has no DoF, so there are no kinematic
+inputs: the motion service never plans or drives the jaw (see
+``kinematics.gripper_urdf``). Drive it with open/grab, or with motor degrees
+through the ``get``/``set`` DoCommands.
 """
 
 import asyncio
@@ -196,7 +195,7 @@ class B601Gripper(Gripper, EasyResource):
         ratio = float(attrs.get("torque_ratio", DEFAULT_TORQUE_RATIO))
         if not 0.0 < ratio <= 1.0:
             raise ValueError("torque_ratio must be in (0, 1]")
-        cg = attrs.get("collision_geometry", "primitives")
+        cg = attrs.get("collision_geometry", kinematics.DEFAULT_COLLISION_MODE)
         if cg not in kinematics.COLLISION_MODES:
             raise ValueError(f"collision_geometry must be one of {kinematics.COLLISION_MODES}")
         deps: List[str] = []
@@ -252,7 +251,7 @@ class B601Gripper(Gripper, EasyResource):
         self.holding_threshold_deg = float(attrs.get("holding_threshold_deg", DEFAULT_HOLDING_THRESHOLD_DEG))
         self.stall_polls = int(attrs.get("stall_polls", DEFAULT_STALL_POLLS))
         self.move_timeout_s = float(attrs.get("move_timeout_s", DEFAULT_MOVE_TIMEOUT_S))
-        self.collision_mode = attrs.get("collision_geometry", "primitives")
+        self.collision_mode = attrs.get("collision_geometry", kinematics.DEFAULT_COLLISION_MODE)
         self.reconnect_enabled = bool(attrs.get("reconnect", True))
 
         if self.bus is not None and not self.bus.matches(port, baud, vendor):
@@ -370,6 +369,7 @@ class B601Gripper(Gripper, EasyResource):
                             raise
                         time.sleep(_SETTLE_SEC)
                 if rs:
+                    motor.enable()  # a RobStride drops to reset when its run mode changes
                     # RobStride motors stream status frames (and so fill get_state)
                     # only once asked to; without this, every read is a param round-trip.
                     motor.robstride_set_active_report(True)
@@ -615,9 +615,6 @@ class B601Gripper(Gripper, EasyResource):
     def travel_m_from_deg(self, pos_deg: float) -> float:
         return self.fraction_from_deg(pos_deg) * self.model.gripper.travel_m
 
-    def deg_from_travel_m(self, travel_m: float) -> float:
-        return self.deg_from_fraction(float(travel_m) / self.model.gripper.travel_m)
-
     # ---------------------------------------------------------- Viam API
 
     async def open(self, *, extra=None, timeout=None, **kwargs):
@@ -666,14 +663,11 @@ class B601Gripper(Gripper, EasyResource):
         return kinematics.gripper_geometries(self.model, self.travel_m_from_deg(math.degrees(state.pos)))
 
     async def get_current_inputs(self, *, extra=None, timeout=None, **kwargs):
-        """Single input: left-finger travel in metres (0 = closed, model.gripper.travel_m = fully open)."""
-        state = await asyncio.to_thread(self._state)
-        return [self.travel_m_from_deg(math.degrees(state.pos))]
+        return []  # 0 DoF: see kinematics.gripper_urdf
 
     async def go_to_inputs(self, values, *, extra=None, timeout=None, **kwargs):
-        if len(values) != 1:
-            raise ValueError(f"expected 1 input (finger travel in metres), got {len(values)}")
-        await asyncio.to_thread(self._move_until_settled, self.deg_from_travel_m(values[0]))
+        if len(values) != 0:
+            raise ValueError(f"the gripper's model has no DoF; expected no inputs, got {len(values)}")
 
     async def do_command(self, command: Mapping[str, Any], *, timeout=None, **kwargs) -> Mapping[str, Any]:
         result: Dict[str, Any] = {}
@@ -730,6 +724,24 @@ class B601Gripper(Gripper, EasyResource):
                     target = float(arg)
                 pos = await asyncio.to_thread(self._move_until_settled, target)
                 result[name] = {"pos_deg": pos, "open_fraction": self.fraction_from_deg(pos)}
+            elif name == "set_pct":
+                # 0 (closed) .. 100 (open), clamped: viam:teleop's command mode sends
+                # {"set_pct": "$pct"} whenever the leader's grip moves. DM takes the whole move in
+                # one frame, so it is sent and the call returns; waiting for the jaw (0.2 s at
+                # least) would leave it trailing the hand. RS has to stream setpoints, so it
+                # blocks; the next command cancels the move in flight.
+                target = self._clamp_deg(self.deg_from_fraction(float(arg) / 100.0))
+                if self.variant == "rs":
+                    await asyncio.to_thread(self._move_until_settled, target)
+                else:
+
+                    def _send(target=target):
+                        with self.ops.new():
+                            self._send_target(target)
+
+                    await asyncio.to_thread(_send)
+                self._holding = False
+                result[name] = {"target_deg": target, "open_fraction": self.fraction_from_deg(target)}
             elif name in ("set_speed", "set_gripper_speed"):
                 # RS needs no write: the next move's setpoint spacing is the speed.
                 self.speed_deg_s = self._clamp_speed(float(arg))

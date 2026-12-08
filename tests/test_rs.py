@@ -268,7 +268,9 @@ async def test_rs_kinematics_carry_the_rs_joint_limits(factory):
     assert got["joint2"] == (math.radians(-5.0), math.radians(179.0))
     assert got["joint1"] == (math.radians(-160.0), math.radians(160.0))
     dm = B601Arm.new(make_config("arm2", port="/dev/fake1"), {})
-    assert limits((await dm.get_kinematics())[1])["joint2"] == (-3.14, 0.0)  # DM URDF untouched
+    # DM serves its soft limits too: the URDF caps joints 2 and 3 at exactly 0 and the arm rests
+    # just above it (bench 2026-12-08: +0.84 / +0.40 deg), which left IK with no valid start state.
+    assert limits((await dm.get_kinematics())[1])["joint2"] == (math.radians(-179.0), math.radians(1.0))
 
 
 async def test_rs_limits_admit_a_slightly_negative_rest_pose(factory):
@@ -333,6 +335,19 @@ def test_monitor_tick_ignores_position_only_states_directly(factory, monkeypatch
     trip_counts = [2] * 6
     arm._monitor_tick(trip_counts)
     assert trip_counts == [2] * 6
+
+
+async def test_rs_motors_stay_enabled_across_manual_mode(factory):
+    # A RobStride drops to reset when its run mode changes, so enabling before the
+    # mode switch left the arm limp in manual mode and dead after it (bench 2026-12-08).
+    arm = B601Arm.new(make_config("arm", **RS), {})
+    motors = [factory.latest.motors[c] for c in ARM_CAN_IDS]
+    assert all(m.enabled for m in motors)
+    await arm.set_manual_mode(True)
+    assert all(m.enabled for m in motors), "limp in manual mode"
+    await arm.set_manual_mode(False)
+    assert all(m.enabled for m in motors), "disabled after manual mode"
+    assert (await arm.do_command({"health": True}))["health"]["joint1"]["mode"] == "run"
 
 
 async def test_rs_manual_mode_has_no_gravity_feedforward(factory):
