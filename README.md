@@ -139,9 +139,9 @@ The arm's model carries no tool geometry: a tool with no gripper component of it
 
 | Attribute | Type | Default | Description |
 |---|---|---|---|
-| `variant` | string | `"dm"` | `"dm"` for the B601-DM (Damiao, USB serial bridge) or `"rs"` for the B601-RS (RobStride, CAN). Must match the arm's: opening a port for the other vendor's motors is refused |
-| `arm` | string | unset | Name of the arm component. Declares the dependency, and inherits `port`/`baud` when the dependency is a local `B601Arm` object. Under viam-server it is a gRPC client, so nothing is inherited: set `port` yourself |
-| `port`, `baud` | | as above | dm: auto-detected if omitted. rs: `port` (the CAN channel) is **required**, configuration fails without it |
+| `variant` | string | the arm's, else `"dm"` | `"dm"` for the B601-DM (Damiao, USB serial bridge) or `"rs"` for the B601-RS (RobStride, CAN). Taken from the arm when `arm` names a B601 arm in this module. Must match the arm's: opening a port for the other vendor's motors is refused |
+| `arm` | string | unset | Name of the arm component. Declares the dependency, and inherits `variant`, `port` and `baud` from that arm when it runs in this module (as it does when both are configured from this module), so `{"arm": "arm"}` is a complete gripper config |
+| `port`, `baud` | | the arm's | dm: auto-detected if neither set nor inherited. rs: the CAN channel, required only when `arm` is unset or names an arm outside this module |
 | `open_position_deg` | number | dm `-270`; rs `340` | Motor angle when fully open. The RS default is bench-measured by jogging the jaw from closed to its hard stop, and is **only correct if the motor was zeroed with the jaws closed** (the procedure below). The value in use is logged at configure. Re-measure it (see below) if your zero is elsewhere. Rejected if it does not differ from `closed_position_deg`, or differs by more than 1440° |
 | `closed_position_deg` | number | `0` | Motor angle when fully closed |
 | `speed_deg_s` | number | dm `900`; rs `286.5` (5 rad/s, the vendor's limit) | Gripper motor speed, deg/s. dm sends it in the `FORCE_POS` frame; rs *paces the move with it* (see below), so on rs it is the spacing of the streamed setpoints rather than anything the motor is told. Clamped, with a warning, both here and in `set_speed`: dm 10–3000 (a fast leadscrew), rs 10–573 (10 rad/s, twice the vendor's reference `vlim`; 3000 deg/s is 52 rad/s, an order of magnitude past anything an rs-00 does, so it capped nothing) |
@@ -211,8 +211,8 @@ stalled jaw holds rather than grinds — unless the jaw was never seen to move a
 reading is the suspect part and re-commanding it would turn a bad read into a physical reversal, so
 the setpoints simply stop and the module says so in a warning.
 
-`port` is required, because the `arm` dependency is a gRPC client under viam-server and cannot hand
-over the local bus. `open_position_deg` defaults to `340`, measured on the bench by jogging the jaw from
+Set `arm` and the gripper shares that arm's CAN channel; set `port` only for a gripper without a B601 arm
+in this module. `open_position_deg` defaults to `340`, measured on the bench by jogging the jaw from
 closed to its hard stop. That default holds **only if motor `0x07` was zeroed with the jaws closed**
 (`{"set_zero_position": true}` with the jaws shut); a zero set anywhere else makes it wrong, and a wrong
 value misreports finger travel rather than failing, so the value in use is logged at every configure:

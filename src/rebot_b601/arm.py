@@ -24,6 +24,7 @@ from . import kinematics, spatial
 from .bus import (
     DEFAULT_BAUD,
     LINK_ERRORS,
+    LOCAL_ARMS,
     VARIANT_VENDOR,
     VARIANTS,
     BusError,
@@ -276,6 +277,7 @@ class B601Arm(Arm, EasyResource):
             "enabled" if self.enable_on_start else "disabled",
             self.collision_mode,
         )
+        LOCAL_ARMS[self.name] = self
 
     # -------------------------------------------------------- bus primitives
 
@@ -970,6 +972,8 @@ class B601Arm(Arm, EasyResource):
         return result
 
     async def close(self):
+        if LOCAL_ARMS.get(self.name) is self:
+            del LOCAL_ARMS[self.name]
         if self.bus is not None:
 
             def _shutdown():

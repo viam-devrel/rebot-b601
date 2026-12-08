@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+- The gripper takes `variant`, `port` and `baud` from its `arm` when that arm runs in this module,
+  which it does under viam-server even though the dependency itself is a gRPC client. A B601-RS
+  gripper no longer needs its own `port`: `{"arm": "b601-arm"}` is enough.
+
 ### Fixed
 - A move that never arrives now fails with `MoveIncompleteError` instead of returning as if it had
   and only logging a settle timeout. It fails when a joint ends more than 5° off and covers less than

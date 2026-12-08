@@ -326,6 +326,12 @@ def describe_holders(device: str) -> str:
     return "; ".join(parts)
 
 
+# Arms configured in this module process, by resource name. A gripper's "arm" dependency is a
+# gRPC client under viam-server, but the arm object lives in this same process, so the gripper
+# looks it up here to share its bus settings.
+LOCAL_ARMS: "weakref.WeakValueDictionary[str, Any]" = weakref.WeakValueDictionary()
+
+
 class SharedBus:
     """One motorbridge Controller per port, shared across components.
 
