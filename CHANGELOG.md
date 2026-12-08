@@ -35,7 +35,7 @@
 - The module exits at once on SIGTERM. On Python 3.12+ it waited for viam-server to drop its
   connection, which viam-server only does after the 10 s stop timeout and a SIGKILL, so every
   reconfigure, restart and shutdown took 10 s. `src/main.py` closes client connections once the
-  server closes, until viam-sdk ships viamrobotics/viam-python-sdk#1326.
+  server closes (as the upstream fix does), until viam-sdk ships viamrobotics/viam-python-sdk#1326.
 - B601-RS: manual mode left the arm limp, and every move after it did nothing except log a settle
   timeout. A RobStride drops to reset (disabled) when its run mode changes, and the module enabled
   each motor before switching it between MIT and position mode. The arm and gripper now enable
