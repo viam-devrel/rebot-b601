@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-08)
 
 ### Changed
 - The gripper's served model is 0-DoF: the finger joint is fixed and each finger's box covers its
