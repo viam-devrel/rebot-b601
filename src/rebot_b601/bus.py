@@ -25,6 +25,7 @@ for days):
 
 import glob
 import os
+import sys
 import threading
 import time
 import weakref
@@ -206,6 +207,59 @@ def _open_controller(port: str, baud: int):
     # A CAN channel: SocketCAN on Linux (can0), PCAN via libPCBUSB on macOS (can0 or
     # PCAN_USBBUS1). The vendor never decides the transport; the port string does.
     return Controller(port)
+
+
+_PCAN_CHANNELS = 8  # macOS: PCAN_USBBUS1..8, the PCBUSB channel range
+_ARPHRD_CAN = "280"  # /sys/class/net/<if>/type of a CAN interface
+
+
+def can_channels() -> List[str]:
+    """CAN channels to probe for a B601-RS: SocketCAN interfaces that are up (Linux),
+    or the PCAN channel names (macOS, where only probing tells which exist)."""
+    if sys.platform == "darwin":
+        return [f"PCAN_USBBUS{i}" for i in range(1, _PCAN_CHANNELS + 1)]
+    found = []
+    for path in sorted(glob.glob("/sys/class/net/*")):
+        try:
+            with open(f"{path}/type") as f:
+                is_can = f.read().strip() == _ARPHRD_CAN
+            with open(f"{path}/flags") as f:
+                is_up = int(f.read().strip(), 16) & 0x1
+        except (OSError, ValueError):
+            continue
+        if is_can and is_up:
+            found.append(os.path.basename(path))
+    return found
+
+
+def probe_robstride(channel: str, timeout_ms: int = 50) -> Optional[List[int]]:
+    """CAN ids 1-7 that answer a RobStride ping on ``channel``, or None if it cannot be opened.
+
+    Pings only: no enable, no setpoint, no parameter write. The channel is closed again before
+    returning."""
+    try:
+        controller = SharedBus.controller_factory(channel, DEFAULT_BAUD)
+    except Exception:
+        return None
+    motors: Dict[int, Any] = {}
+    found = []
+    try:
+        for can_id, model in MOTOR_MODELS["robstride"].items():
+            try:
+                motor = controller.add_robstride_motor(can_id, ROBSTRIDE_HOST_ID, model)
+            except Exception:
+                if not motors:
+                    return None  # macOS PCAN opens lazily: no adapter fails here, not at open
+                continue
+            motors[can_id] = motor
+            try:
+                motor.robstride_ping_host_id(ROBSTRIDE_HOST_ID, timeout_ms)
+                found.append(can_id)
+            except Exception:
+                continue
+    finally:
+        _quiet_close(controller, motors)
+    return found
 
 
 def _quiet_close(controller, motors: Optional[dict] = None) -> None:

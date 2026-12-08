@@ -91,7 +91,7 @@ link6, about 73 mm past the front of the RS gripper body. The served chain stops
 tool mount, so at zero the RS arm reports x 135.5, z 217.7 mm. The RS arm rests in the same folded posture as DM, with positive joint 2/3 angles where DM
 uses negative.
 
-Not on RS yet: discovery finds DM boards only. Manual mode is damping only until gravity
+Not on RS yet: manual mode is damping only until gravity
 compensation is checked on the bench: the RS mass model exists but is unverified, so `gravity_scale` is
 forced to 0 and `{"gravity_torques": true}` reports the model's numbers with an "unverified" note rather
 than applying them.
@@ -388,9 +388,17 @@ If you already calibrated via Seeed's LeRobot flow, the zeros are stored in the 
 ## Discovery
 
 Add the `devrel:rebot-b601:discovery` service (no attributes) and open its **Test** panel: it lists a
-ready-to-paste arm and gripper config for every attached B601-DM board, with `port` set to its stable
-`/dev/serial/by-id/...` path. Discovery identifies boards by USB vendor/product id from sysfs and never
-opens a serial port, so it is safe to run next to other serial devices.
+ready-to-paste arm and gripper config for every B601 it finds.
+
+- **B601-DM:** found by USB vendor/product id from sysfs, with `port` set to the board's stable
+  `/dev/serial/by-id/...` path. Discovery never opens a serial port, so it is safe to run next to other
+  serial devices.
+- **B601-RS:** a generic CAN adapter can't be identified from the USB side, so discovery opens each CAN
+  channel this module isn't already driving, pings RobStride ids 1–7 and closes it again. The channels
+  are the SocketCAN interfaces that are up on Linux, and `PCAN_USBBUS1` onwards on macOS. A ping sends
+  no enable, setpoint or parameter write. Joints 1–6 answering gives `{"variant": "rs", "port": "<channel>"}`.
+
+The gripper config is just `{"arm": ...}`: it takes the arm's variant and port.
 
 ```json
 { "name": "rebot-discovery", "api": "rdk:service:discovery", "model": "devrel:rebot-b601:discovery" }
@@ -399,8 +407,8 @@ opens a serial port, so it is safe to run next to other serial devices.
 `{"serial_ports": true}` via DoCommand lists every USB serial device on the machine with its USB id,
 which is the quickest way to see who owns which `/dev/ttyACM*`.
 
-Leaving `port` unset is fine on the DM arm: it resolves to the B601 the same way (`variant: "rs"`
-requires it). If no board is
+Leaving `port` unset is fine on the DM arm: it resolves to the B601 the same way (an RS arm
+requires it; run discovery to find the channel). If no board is
 attached the component fails with `no B601 USB-CAN board found` and the list of serial devices that
 are present, rather than opening something else.
 
@@ -512,4 +520,4 @@ firmware collision sensitivity, dedicated gripper bus.
 - Hardware validation of streamed moves, the software collision stop, the reconnect path, and
   manual mode. Everything in 0.2.0 was tested against the in-memory fake only.
 - Measuring the setpoint rate the 921600-baud bridge sustains and adjusting the `move_hz` default.
-- Hardware variant detection: `variant` is set by hand today, and discovery finds DM boards only.
+- Hardware variant detection: discovery now finds both variants (DM by USB id, RS by pinging CAN channels), but a hand-written config still sets `variant` by hand.

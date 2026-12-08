@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- Discovery finds a B601-RS. It pings RobStride ids 1–7 on each CAN channel this module isn't already
+  driving (SocketCAN interfaces that are up on Linux, PCAN channels on macOS), then closes the channel.
+  The pings are read-only. It proposes an RS arm config with that channel, and a gripper config of just
+  `{"arm": ...}`.
+
 ### Changed
 - The gripper takes `variant`, `port` and `baud` from its `arm` when that arm runs in this module,
   which it does under viam-server even though the dependency itself is a gRPC client. A B601-RS
