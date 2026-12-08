@@ -268,7 +268,9 @@ async def test_rs_kinematics_carry_the_rs_joint_limits(factory):
     assert got["joint2"] == (math.radians(-5.0), math.radians(179.0))
     assert got["joint1"] == (math.radians(-160.0), math.radians(160.0))
     dm = B601Arm.new(make_config("arm2", port="/dev/fake1"), {})
-    assert limits((await dm.get_kinematics())[1])["joint2"] == (-3.14, 0.0)  # DM URDF untouched
+    # DM serves its soft limits too: the URDF caps joints 2 and 3 at exactly 0 and the arm rests
+    # just above it (bench 2026-12-08: +0.84 / +0.40 deg), which left IK with no valid start state.
+    assert limits((await dm.get_kinematics())[1])["joint2"] == (math.radians(-179.0), math.radians(1.0))
 
 
 async def test_rs_limits_admit_a_slightly_negative_rest_pose(factory):

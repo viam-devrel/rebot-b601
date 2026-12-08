@@ -798,12 +798,11 @@ class B601Arm(Arm, EasyResource):
         return any(abs(s.vel) > self.moving_vel_rad_s for s in states.values() if s is not None)
 
     async def get_kinematics(self, *, extra=None, timeout=None, **kwargs):
-        # The RS URDF's joint 2/3 lower bound is 0, but the arm rests about 1 deg below it
-        # and viam-server rejects any target outside the served limits, so serve the soft
-        # limits. DM keeps its URDF limits so its served payload stays byte-identical
-        # (tests/test_dm_baseline.py); serving soft limits on DM too is a deliberate future change.
-        limits = self.joint_limits if self.variant == "rs" else None
-        return kinematics.arm_kinematics(self.model, self.collision_mode, limits)
+        # Serve the soft limits, not the URDF's. Both variants bound joints 2 and 3 at exactly 0
+        # and rest a degree or so past it (RS below, DM above: +0.84/+0.40 deg on the bench,
+        # 2026-12-08). viam-server rejects targets outside the served limits, and the motion
+        # planner finds no IK solution from a start state outside them.
+        return kinematics.arm_kinematics(self.model, self.collision_mode, self.joint_limits)
 
     async def get_geometries(self, *, extra=None, timeout=None, **kwargs) -> List[Geometry]:
         positions = await asyncio.to_thread(self._read_positions_deg)

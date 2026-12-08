@@ -16,6 +16,9 @@
 - A streamed move now fails mid-stream on a fault instead of only when the stream closes, and a
   `stop` while the client pauses between batches no longer hangs.
 - Aborting a streamed move no longer cancels an unrelated move that holds the arm.
+- B601-DM: the arm's kinematics now carry its soft joint limits, as RS already did. The DM URDF
+  caps joints 2 and 3 at exactly 0 and the arm rests just above it, so the motion planner (and
+  `viam:teleop`) found no IK solution from where the arm stood.
 
 ## 0.5.1 (2026-12-02)
 
