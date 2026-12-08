@@ -39,7 +39,7 @@ async def test_inputs_are_finger_travel_in_metres(gripper):
     with pytest.raises(ValueError):
         await g.go_to_inputs([1, 2])
     kin = await g.get_kinematics()
-    assert b"prismatic" in kin[1]
+    assert b"prismatic" in kin[1] and len(kin) == 3  # default "hulls": the finger is a hull mesh
     geos = await g.get_geometries()
     assert len(geos) == 3
 

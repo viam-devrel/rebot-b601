@@ -118,7 +118,7 @@ that is licensed that way and is the DM source. Confirm this with Seeed before a
 | `bad_joints` | [int] | `[]` | Joint indices (0–5) to hold at their current position; excluded from targets and limit checks |
 | `tolerance_deg` | number | `2.0` | Settle tolerance for blocking moves |
 | `motion` | string | unset | Name of a motion service (usually `"builtin"`) used by `move_to_position` |
-| `collision_geometry` | string | `"primitives"` | Collision bodies in the served URDF: `"primitives"` (one box per link), `"hulls"` (low-poly hulls that enclose the vendor meshes; recommended for motion planning and teleop), `"meshes"` (decimated vendor STLs, accurate but slow to plan with), or `"none"`. One box cannot follow link3's fork, so `"primitives"` reports link3 touching link5 in most poses and the planner refuses moves that are fine; `"hulls"` plans as fast without those false collisions |
+| `collision_geometry` | string | `"hulls"` | Collision bodies in the served URDF: `"hulls"` (low-poly hulls that enclose the vendor meshes), `"primitives"` (one box per link: the cheapest check), `"meshes"` (decimated vendor STLs, accurate but slow to plan with), or `"none"`. One box cannot follow link3's fork, so `"primitives"` reports link3 touching link5 in most poses and the planner refuses moves that are fine; `"hulls"` plans as fast without those false collisions |
 | `torque_limit_nm` | number or [6] | unset | Software collision stop: abort and hold when a joint's measured torque exceeds this for `torque_trip_polls` consecutive polls. Works on RS: a holding joint reports 1–2 Nm; torque reads 0 only while the motor is unpowered or known by position alone |
 | `torque_trip_polls` | int | `3` | Consecutive over-limit polls (at 10 Hz) that count as a collision |
 | `temperature_warn_c` | number | `60` | Log a warning when a motor is at or above this temperature |
@@ -150,7 +150,7 @@ The arm's model carries no tool geometry: a tool with no gripper component of it
 | `holding_threshold_deg` | number | `15` | Stall distance from fully closed that counts as "holding something". dm only |
 | `stall_polls` | int | `4` | Consecutive polls (at 20 Hz) that count as a stall: dm near-zero velocity, rs a position change under 0.5° *and* the streamed setpoints having run more than one tick's travel ahead of the jaw |
 | `move_timeout_s` | number | `6` | Give up waiting for a grab/open after this long. On rs it is slack past the planned duration of the move, not the whole budget: at 10 deg/s a full-travel move legitimately takes half a minute |
-| `collision_geometry` | string | `"primitives"` | Same options as the arm |
+| `collision_geometry` | string | `"hulls"` | Same options as the arm |
 | `reconnect` | bool | `true` | As for the arm |
 
 On the **B601-RS** the gripper is the same motor address, `0x07`, but a RobStride rs-00. RobStride has

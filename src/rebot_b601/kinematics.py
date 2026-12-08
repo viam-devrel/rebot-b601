@@ -31,6 +31,7 @@ from . import spatial
 # fork, so any box around link3 swallows the wrist). "meshes" serves the ~3000-face decimated
 # meshes, which are tight but slow the planner by an order of magnitude.
 COLLISION_MODES = ("primitives", "meshes", "hulls", "none")
+DEFAULT_COLLISION_MODE = "hulls"
 
 _STL_CONTENT_TYPE = "stl"
 _GLB_CONTENT_TYPE = "model/gltf-binary"

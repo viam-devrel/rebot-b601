@@ -160,7 +160,7 @@ class B601Arm(Arm, EasyResource):
             for j in attrs["bad_joints"]:
                 if int(j) < 0 or int(j) >= N_JOINTS:
                     raise ValueError("bad_joints entries must be joint indices 0-5")
-        cg = attrs.get("collision_geometry", "primitives")
+        cg = attrs.get("collision_geometry", kinematics.DEFAULT_COLLISION_MODE)
         if cg not in kinematics.COLLISION_MODES:
             raise ValueError(f"collision_geometry must be one of {kinematics.COLLISION_MODES}")
         if "move_hz" in attrs and not 1.0 <= float(attrs["move_hz"]) <= 500.0:
@@ -204,7 +204,7 @@ class B601Arm(Arm, EasyResource):
         self.disable_torque_on_close = bool(attrs.get("disable_torque_on_close", False))
         self.clip_targets = bool(attrs.get("clip_targets", False))
         self.bad_joints = sorted({int(j) for j in attrs.get("bad_joints", [])})
-        self.collision_mode = attrs.get("collision_geometry", "primitives")
+        self.collision_mode = attrs.get("collision_geometry", kinematics.DEFAULT_COLLISION_MODE)
         if "include_gripper_geometry" in attrs:
             LOGGER.warning(
                 "include_gripper_geometry is no longer supported: the arm's model now ends at "

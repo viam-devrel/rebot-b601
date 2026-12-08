@@ -130,7 +130,8 @@ async def test_end_position_and_kinematics(fast_arm):
     pose = await arm.get_end_position()
     assert math.isclose(pose.x, 104.9, abs_tol=0.5) and math.isclose(pose.z, 191.7, abs_tol=0.5)
     kin = await arm.get_kinematics()
-    assert len(kin) == 2 and b"<box" in kin[1]
+    # Default collision geometry is "hulls": a mesh per link, served alongside the URDF.
+    assert len(kin) == 3 and b"hulls/link3.stl" in kin[1] and "hulls/link3.stl" in kin[2]
     geos = await arm.get_geometries()
     assert len(geos) == 7
     models = await arm.get_3d_models()

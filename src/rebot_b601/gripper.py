@@ -196,7 +196,7 @@ class B601Gripper(Gripper, EasyResource):
         ratio = float(attrs.get("torque_ratio", DEFAULT_TORQUE_RATIO))
         if not 0.0 < ratio <= 1.0:
             raise ValueError("torque_ratio must be in (0, 1]")
-        cg = attrs.get("collision_geometry", "primitives")
+        cg = attrs.get("collision_geometry", kinematics.DEFAULT_COLLISION_MODE)
         if cg not in kinematics.COLLISION_MODES:
             raise ValueError(f"collision_geometry must be one of {kinematics.COLLISION_MODES}")
         deps: List[str] = []
@@ -252,7 +252,7 @@ class B601Gripper(Gripper, EasyResource):
         self.holding_threshold_deg = float(attrs.get("holding_threshold_deg", DEFAULT_HOLDING_THRESHOLD_DEG))
         self.stall_polls = int(attrs.get("stall_polls", DEFAULT_STALL_POLLS))
         self.move_timeout_s = float(attrs.get("move_timeout_s", DEFAULT_MOVE_TIMEOUT_S))
-        self.collision_mode = attrs.get("collision_geometry", "primitives")
+        self.collision_mode = attrs.get("collision_geometry", kinematics.DEFAULT_COLLISION_MODE)
         self.reconnect_enabled = bool(attrs.get("reconnect", True))
 
         if self.bus is not None and not self.bus.matches(port, baud, vendor):

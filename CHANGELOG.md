@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Changed
+- `collision_geometry` now defaults to `"hulls"` (was `"primitives"`) on the arm and gripper. Set
+  `"primitives"` to keep one box per link.
 - Requires viam-sdk 0.85 (was capped below 0.82). The module no longer patches the SDK's arm
   servicer: 0.85 serves `MoveThroughJointPositions`, its streamed variant and `Get3DModels` itself.
 
