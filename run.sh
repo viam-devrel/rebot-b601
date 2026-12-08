@@ -11,13 +11,19 @@ STAMP="$VENV/.deps-installed"
 # The install only counts once the stamp exists: a process killed mid-install
 # (viam-server restart racing a version upgrade) otherwise leaves a venv with a
 # python but no packages, and every later start dies on import.
+# motorbridge ships Linux/macOS wheels for CPython 3.10-3.13 only; on 3.14+ pip
+# falls back to its sdist, which needs a Rust build and fails.
 if [ ! -f "$STAMP" ] || [ requirements.txt -nt "$STAMP" ]; then
     rm -rf "$VENV"
     if command -v uv >/dev/null 2>&1; then
-        uv venv "$VENV"
+        uv venv --python ">=3.10,<3.14" "$VENV"
         uv pip install -p "$VENV/bin/python" -r requirements.txt
     else
-        python3 -m venv "$VENV"
+        PY=python3
+        for v in 3.13 3.12 3.11 3.10; do
+            if command -v "python$v" >/dev/null 2>&1; then PY="python$v"; break; fi
+        done
+        "$PY" -m venv "$VENV"
         "$VENV/bin/pip" install -r requirements.txt
     fi
     touch "$STAMP"

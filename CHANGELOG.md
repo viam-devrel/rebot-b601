@@ -13,6 +13,9 @@
   `"primitives"` to keep one box per link.
 - Requires viam-sdk 0.85 (was capped below 0.82). The module no longer patches the SDK's arm
   servicer: 0.85 serves `MoveThroughJointPositions`, its streamed variant and `Get3DModels` itself.
+- `run.sh` builds the venv on CPython 3.10-3.13 (with uv: `--python ">=3.10,<3.14"`; without:
+  the newest of `python3.13`..`python3.10`, else `python3`). motorbridge has no Linux/macOS wheel
+  for 3.14+, and its sdist needs a Rust build, so a host whose default Python is newer failed to start.
 
 ### Added
 - Gripper `{"set_pct": 0..100}` DoCommand: open to a percentage. DM sends the move and returns at
