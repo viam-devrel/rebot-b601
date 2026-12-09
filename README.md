@@ -18,7 +18,10 @@ On the DM arm both components share one serial connection; the module multiplexe
 - **B601-DM:** serial-port access for the viam-server user: `sudo usermod -aG dialout $USER` (then re-login),
   or a udev rule.
 - The arm **zeroed** (see Calibration below). Joint angles are relative to the motors' stored zero position.
-- `uv` or `python3 -m venv` on the machine; `run.sh` bootstraps a virtualenv on first start.
+- Python 3.10–3.13 on the machine; `run.sh` bootstraps a virtualenv on first start. It uses `uv` when
+  installed; otherwise it downloads `uv` into the module's own `.uv/` folder (needs `curl` or `wget` and
+  internet access, as installing the Python packages already does). If that fails it falls back to
+  `python3 -m venv`, which on Debian/Ubuntu needs the `python3.X-venv` package.
 - **B601-RS:** plain CAN at 1 Mbps instead of serial. `port` is the CAN channel and is required; `baud` is
   ignored and `can_timeout_ms` is rejected. Bringing the interface up: see B601-RS below.
 

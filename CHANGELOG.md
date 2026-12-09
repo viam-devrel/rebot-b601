@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1 (2026-12-09)
+
+### Fixed
+- The module failed to start on Debian/Ubuntu machines without `uv` or the `python3.X-venv`
+  package: `run.sh` fell back to `python3 -m venv`, which fails there because ensurepip ships
+  separately. `run.sh` now downloads `uv` into the module's own `.uv/` folder when it isn't
+  installed, and only falls back to `python3 -m venv` if that download fails, with an error naming
+  what to install if that fails too.
+
 ## 0.7.0 (2026-12-09)
 
 ### Added
