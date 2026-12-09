@@ -275,3 +275,15 @@ def test_a_channel_whose_adapter_is_missing_counts_as_unopenable(factory):
     # macOS PCAN opens lazily: a missing adapter only fails when the first motor is added.
     factory.channels = {"PCAN_USBBUS1": "no hardware"}
     assert bus_mod.probe_robstride("PCAN_USBBUS1") is None
+
+
+def test_reconnect_to_a_lazily_failing_can_adapter_backs_off(factory):
+    # Bench 2026-12-09: with the PCAN adapter unplugged, opening still succeeded (macOS PCAN
+    # opens lazily) and only adding a motor failed, so every call "reconnected" instantly and
+    # the arm logged ~9000 reconnects a minute instead of backing off.
+    bus = SharedBus.acquire("can0", vendor="robstride")
+    factory.channels = {"can0": "no hardware"}
+    with pytest.raises(BusError, match="failed after 3 attempts"):
+        bus.reconnect(attempts=3, backoff_s=0)
+    assert len(factory.controllers) == 4 and all(c.closed for c in factory.controllers)
+    assert bus.controller is None

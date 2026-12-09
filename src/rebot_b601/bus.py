@@ -449,6 +449,16 @@ class SharedBus:
             except BusError as exc2:
                 raise BusError(f"{exc2}; {describe_holders(self.device)}") from exc2
         self._set_controller(controller)
+        if not is_serial_port(self.port):
+            # macOS PCAN opens lazily: a missing adapter only fails when the first motor is
+            # added. Do that now so the open fails and reconnect() backs off, instead of
+            # "reconnecting" instantly on every call (bench 2026-12-09).
+            can_id = next(iter(MOTOR_MODELS[self.vendor]))
+            try:
+                self._motors[can_id] = self._add_motor(can_id)
+            except LINK_ERRORS as exc:
+                self._close_controller()
+                raise BusError(f"cannot open {self.port}: {exc}") from exc
 
     def _set_controller(self, controller):
         self._detach_finalizer()
@@ -558,13 +568,14 @@ class SharedBus:
                 raise BusError(f"{self.port} is not open")
             m = self._motors.get(can_id)
             if m is None:
-                model = MOTOR_MODELS[self.vendor][can_id]
-                if self.vendor == "robstride":
-                    m = self.controller.add_robstride_motor(can_id, ROBSTRIDE_HOST_ID, model)
-                else:
-                    m = self.controller.add_damiao_motor(can_id, can_id + FEEDBACK_ID_OFFSET, model)
-                self._motors[can_id] = m
+                m = self._motors[can_id] = self._add_motor(can_id)
             return m
+
+    def _add_motor(self, can_id: int):
+        model = MOTOR_MODELS[self.vendor][can_id]
+        if self.vendor == "robstride":
+            return self.controller.add_robstride_motor(can_id, ROBSTRIDE_HOST_ID, model)
+        return self.controller.add_damiao_motor(can_id, can_id + FEEDBACK_ID_OFFSET, model)
 
     def poll_feedback(
         self, can_ids: Iterable[int], retries: int = 5, settle_s: float = 0.02, positions_only: bool = False

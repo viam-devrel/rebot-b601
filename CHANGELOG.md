@@ -21,6 +21,10 @@
   re-enabled, with a warning. A motor that is in `reset` because it reports a fault is not re-enabled;
   the fault refuses the move. If a motor stays in `reset`, the move is refused with an error that
   names the joints and says to check motor power.
+- With the macOS PCAN adapter unplugged, the arm and gripper no longer retry reconnecting thousands
+  of times a minute. PCAN opens lazily, so opening the channel succeeded and only the first motor
+  failed; a CAN bus now registers its first motor while opening, so a missing adapter fails the open
+  and the reconnect backs off.
 
 ## 0.6.0 (2026-12-08)
 
