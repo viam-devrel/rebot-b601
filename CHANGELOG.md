@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-09)
 
 ### Added
 - Discovery finds a B601-RS. It pings RobStride ids 1–7 on each CAN channel this module isn't already
