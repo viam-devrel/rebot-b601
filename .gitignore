@@ -5,3 +5,5 @@ __pycache__/
 module.tar.gz
 .pytest_cache/
 .ruff_cache/
+sim/isaac/dist/
+sim/isaac/*.tar.gz

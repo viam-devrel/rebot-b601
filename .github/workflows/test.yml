@@ -40,7 +40,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: run.sh --check (uv)
         run: ./run.sh --check
-      - name: run.sh --check (no uv on PATH: installs its own into .uv)
+      - name: "run.sh --check (no uv on PATH, installs its own into .uv)"
         run: |
           rm -rf .venv .uv
           PATH=$(echo "$PATH" | tr ':' '\n' | grep -v uv | paste -sd:) ./run.sh --check
