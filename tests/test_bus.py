@@ -221,6 +221,7 @@ async def test_discovery_emits_arm_and_gripper_configs_per_board(monkeypatch):
 
     second = bus_mod.UsbSerialPort("/dev/ttyACM2", "2e88", "4603", "0000000007AB", "HDSC CDC Device", None)
     monkeypatch.setattr(bus_mod, "usb_serial_ports", lambda: [TEENSY, HDSC, second])
+    monkeypatch.setattr(bus_mod, "can_channels", lambda: [])
     disc = B601Discovery("disc")
     configs = await disc.discover_resources()
     assert [c.name for c in configs] == ["rebot-arm", "rebot-gripper", "rebot-arm-2", "rebot-gripper-2"]
@@ -238,4 +239,51 @@ async def test_discovery_with_no_boards_is_empty_not_an_error(monkeypatch):
     from src.rebot_b601.discovery import B601Discovery
 
     monkeypatch.setattr(bus_mod, "usb_serial_ports", lambda: [TEENSY])
+    monkeypatch.setattr(bus_mod, "can_channels", lambda: [])
     assert await B601Discovery("disc").discover_resources() == []
+
+
+async def test_discovery_finds_an_rs_arm_by_pinging_can_channels(factory, monkeypatch):
+    from src.rebot_b601.discovery import B601Discovery
+
+    monkeypatch.setattr(bus_mod, "usb_serial_ports", lambda: [])
+    monkeypatch.setattr(bus_mod, "can_channels", lambda: ["can0", "can1", "can2"])
+    # can0: a B601-RS with its gripper; can1: some other CAN device; can2: cannot be opened
+    factory.channels = {"can0": set(range(1, 8)), "can1": {1, 2}}
+    configs = await B601Discovery("disc").discover_resources()
+    assert [c.name for c in configs] == ["rebot-arm", "rebot-gripper"]
+    arm, gripper = configs
+    assert dict(arm.attributes) == {"variant": "rs", "port": "can0"}
+    assert dict(gripper.attributes) == {"arm": "rebot-arm"}  # inherits variant and port
+    assert all(c.closed for c in factory.controllers)  # probing leaves no channel open
+
+
+async def test_discovery_skips_can_channels_this_module_already_drives(factory, monkeypatch):
+    from src.rebot_b601.arm import B601Arm
+    from src.rebot_b601.discovery import B601Discovery
+    from tests.conftest import FAST, make_config
+
+    B601Arm.new(make_config("arm", **dict(FAST, variant="rs", port="can0")), {})
+    opened = len(factory.controllers)
+    monkeypatch.setattr(bus_mod, "usb_serial_ports", lambda: [])
+    monkeypatch.setattr(bus_mod, "can_channels", lambda: ["can0"])
+    assert await B601Discovery("disc").discover_resources() == []
+    assert len(factory.controllers) == opened  # never touched the live bus
+
+
+def test_a_channel_whose_adapter_is_missing_counts_as_unopenable(factory):
+    # macOS PCAN opens lazily: a missing adapter only fails when the first motor is added.
+    factory.channels = {"PCAN_USBBUS1": "no hardware"}
+    assert bus_mod.probe_robstride("PCAN_USBBUS1") is None
+
+
+def test_reconnect_to_a_lazily_failing_can_adapter_backs_off(factory):
+    # Bench 2026-12-09: with the PCAN adapter unplugged, opening still succeeded (macOS PCAN
+    # opens lazily) and only adding a motor failed, so every call "reconnected" instantly and
+    # the arm logged ~9000 reconnects a minute instead of backing off.
+    bus = SharedBus.acquire("can0", vendor="robstride")
+    factory.channels = {"can0": "no hardware"}
+    with pytest.raises(BusError, match="failed after 3 attempts"):
+        bus.reconnect(attempts=3, backoff_s=0)
+    assert len(factory.controllers) == 4 and all(c.closed for c in factory.controllers)
+    assert bus.controller is None

@@ -25,6 +25,7 @@ for days):
 
 import glob
 import os
+import sys
 import threading
 import time
 import weakref
@@ -208,6 +209,59 @@ def _open_controller(port: str, baud: int):
     return Controller(port)
 
 
+_PCAN_CHANNELS = 8  # macOS: PCAN_USBBUS1..8, the PCBUSB channel range
+_ARPHRD_CAN = "280"  # /sys/class/net/<if>/type of a CAN interface
+
+
+def can_channels() -> List[str]:
+    """CAN channels to probe for a B601-RS: SocketCAN interfaces that are up (Linux),
+    or the PCAN channel names (macOS, where only probing tells which exist)."""
+    if sys.platform == "darwin":
+        return [f"PCAN_USBBUS{i}" for i in range(1, _PCAN_CHANNELS + 1)]
+    found = []
+    for path in sorted(glob.glob("/sys/class/net/*")):
+        try:
+            with open(f"{path}/type") as f:
+                is_can = f.read().strip() == _ARPHRD_CAN
+            with open(f"{path}/flags") as f:
+                is_up = int(f.read().strip(), 16) & 0x1
+        except (OSError, ValueError):
+            continue
+        if is_can and is_up:
+            found.append(os.path.basename(path))
+    return found
+
+
+def probe_robstride(channel: str, timeout_ms: int = 50) -> Optional[List[int]]:
+    """CAN ids 1-7 that answer a RobStride ping on ``channel``, or None if it cannot be opened.
+
+    Pings only: no enable, no setpoint, no parameter write. The channel is closed again before
+    returning."""
+    try:
+        controller = SharedBus.controller_factory(channel, DEFAULT_BAUD)
+    except Exception:
+        return None
+    motors: Dict[int, Any] = {}
+    found = []
+    try:
+        for can_id, model in MOTOR_MODELS["robstride"].items():
+            try:
+                motor = controller.add_robstride_motor(can_id, ROBSTRIDE_HOST_ID, model)
+            except Exception:
+                if not motors:
+                    return None  # macOS PCAN opens lazily: no adapter fails here, not at open
+                continue
+            motors[can_id] = motor
+            try:
+                motor.robstride_ping_host_id(ROBSTRIDE_HOST_ID, timeout_ms)
+                found.append(can_id)
+            except Exception:
+                continue
+    finally:
+        _quiet_close(controller, motors)
+    return found
+
+
 def _quiet_close(controller, motors: Optional[dict] = None) -> None:
     """Free motor handles, then the controller.
 
@@ -326,6 +380,12 @@ def describe_holders(device: str) -> str:
     return "; ".join(parts)
 
 
+# Arms configured in this module process, by resource name. A gripper's "arm" dependency is a
+# gRPC client under viam-server, but the arm object lives in this same process, so the gripper
+# looks it up here to share its bus settings.
+LOCAL_ARMS: "weakref.WeakValueDictionary[str, Any]" = weakref.WeakValueDictionary()
+
+
 class SharedBus:
     """One motorbridge Controller per port, shared across components.
 
@@ -389,6 +449,16 @@ class SharedBus:
             except BusError as exc2:
                 raise BusError(f"{exc2}; {describe_holders(self.device)}") from exc2
         self._set_controller(controller)
+        if not is_serial_port(self.port):
+            # macOS PCAN opens lazily: a missing adapter only fails when the first motor is
+            # added. Do that now so the open fails and reconnect() backs off, instead of
+            # "reconnecting" instantly on every call (bench 2026-12-09).
+            can_id = next(iter(MOTOR_MODELS[self.vendor]))
+            try:
+                self._motors[can_id] = self._add_motor(can_id)
+            except LINK_ERRORS as exc:
+                self._close_controller()
+                raise BusError(f"cannot open {self.port}: {exc}") from exc
 
     def _set_controller(self, controller):
         self._detach_finalizer()
@@ -498,13 +568,14 @@ class SharedBus:
                 raise BusError(f"{self.port} is not open")
             m = self._motors.get(can_id)
             if m is None:
-                model = MOTOR_MODELS[self.vendor][can_id]
-                if self.vendor == "robstride":
-                    m = self.controller.add_robstride_motor(can_id, ROBSTRIDE_HOST_ID, model)
-                else:
-                    m = self.controller.add_damiao_motor(can_id, can_id + FEEDBACK_ID_OFFSET, model)
-                self._motors[can_id] = m
+                m = self._motors[can_id] = self._add_motor(can_id)
             return m
+
+    def _add_motor(self, can_id: int):
+        model = MOTOR_MODELS[self.vendor][can_id]
+        if self.vendor == "robstride":
+            return self.controller.add_robstride_motor(can_id, ROBSTRIDE_HOST_ID, model)
+        return self.controller.add_damiao_motor(can_id, can_id + FEEDBACK_ID_OFFSET, model)
 
     def poll_feedback(
         self, can_ids: Iterable[int], retries: int = 5, settle_s: float = 0.02, positions_only: bool = False

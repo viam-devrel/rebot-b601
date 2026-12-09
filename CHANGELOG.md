@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.7.0 (2026-12-09)
+
+### Added
+- Discovery finds a B601-RS. It pings RobStride ids 1–7 on each CAN channel this module isn't already
+  driving (SocketCAN interfaces that are up on Linux, PCAN channels on macOS), then closes the channel.
+  The pings are read-only. It proposes an RS arm config with that channel, and a gripper config of just
+  `{"arm": ...}`.
+
+### Changed
+- The gripper takes `variant`, `port` and `baud` from its `arm` when that arm runs in this module,
+  which it does under viam-server even though the dependency itself is a gRPC client. A B601-RS
+  gripper no longer needs its own `port`: `{"arm": "b601-arm"}` is enough.
+
+### Fixed
+- A move that never arrives now fails with `MoveIncompleteError` instead of returning as if it had
+  and only logging a settle timeout. It fails when a joint ends more than 5° off and covers less than
+  half its travel. Falling a few degrees short, as RS in `pos_vel` does, is still only a warning.
+- B601-RS: before each move, motors found in `reset` (disabled) while torque should be on are
+  re-enabled, with a warning. A motor that is in `reset` because it reports a fault is not re-enabled;
+  the fault refuses the move. If a motor stays in `reset`, the move is refused with an error that
+  names the joints and says to check motor power.
+- With the macOS PCAN adapter unplugged, the arm and gripper no longer retry reconnecting thousands
+  of times a minute. PCAN opens lazily, so opening the channel succeeded and only the first motor
+  failed; a CAN bus now registers its first motor while opening, so a missing adapter fails the open
+  and the reconnect backs off.
+
 ## 0.6.0 (2026-12-08)
 
 ### Changed

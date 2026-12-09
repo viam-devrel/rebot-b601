@@ -48,6 +48,7 @@ from . import kinematics, spatial
 from .bus import (
     DEFAULT_BAUD,
     LINK_ERRORS,
+    LOCAL_ARMS,
     VARIANT_VENDOR,
     VARIANTS,
     BusError,
@@ -172,11 +173,10 @@ class B601Gripper(Gripper, EasyResource):
         if variant not in VARIANTS:
             raise ValueError("variant must be 'dm' (Damiao, USB serial bridge) or 'rs' (RobStride, CAN)")
         if variant == "rs":
-            if not attrs.get("port"):
+            if not attrs.get("port") and not attrs.get("arm"):
                 raise ValueError(
-                    "variant 'rs' needs 'port': the CAN channel, e.g. \"can0\" (Linux SocketCAN) "
-                    'or "PCAN_USBBUS1" (macOS PCAN). The arm dependency cannot supply it: under '
-                    "viam-server that dependency is a gRPC client, not the local arm object"
+                    "variant 'rs' needs 'arm' (a B601 arm in this module, whose CAN channel it shares) "
+                    'or \'port\': the CAN channel, e.g. "can0" (Linux SocketCAN) or "PCAN_USBBUS1" (macOS PCAN)'
                 )
             if float(attrs.get("grip_current_a", DEFAULT_GRIP_CURRENT_A)) <= 0.0:
                 raise ValueError("grip_current_a must be greater than 0 (amps)")
@@ -205,19 +205,27 @@ class B601Gripper(Gripper, EasyResource):
 
     def reconfigure(self, config: ComponentConfig, dependencies: Mapping[ResourceName, ResourceBase]):
         attrs = struct_to_dict(config.attributes)
-        self.variant = attrs.get("variant", "dm")
+        arm_name = attrs.get("arm")
+        # Inherit the variant and bus settings from the arm: the dependency itself when it is the
+        # local object, else the arm of that name in this module process (under viam-server the
+        # dependency is a gRPC client).
+        arm = None
+        if arm_name:
+            arm = next((d for rn, d in dependencies.items() if rn.name == arm_name and hasattr(d, "bus")), None)
+            arm = arm or LOCAL_ARMS.get(arm_name)
+            if arm is not None and getattr(arm, "bus", None) is None:
+                arm = None
+        self.variant = attrs.get("variant") or (arm.variant if arm is not None else "dm")
         rs = self.variant == "rs"
         vendor = VARIANT_VENDOR[self.variant]
         self.model = spatial.MODELS[self.variant]
-        port = attrs.get("port")
-        baud = attrs.get("baud")
-        arm_name = attrs.get("arm")
-        if arm_name:
-            # Inherit the bus settings from the arm when it is a local B601Arm.
-            for rn, dep in dependencies.items():
-                if rn.name == arm_name and hasattr(dep, "bus") and dep.bus is not None:
-                    port = port or dep.bus.port
-                    baud = baud or dep.bus.baud
+        port = attrs.get("port") or (arm.bus.port if arm is not None else None)
+        baud = attrs.get("baud") or (arm.bus.baud if arm is not None else None)
+        if rs and not port:
+            raise ValueError(
+                f"no B601 arm named '{arm_name}' in this module to share a CAN channel with; set the "
+                'gripper\'s \'port\' (e.g. "can0" or "PCAN_USBBUS1")'
+            )
         port = port or detect_port()
         baud = int(baud or DEFAULT_BAUD)
         bus_vendor = SharedBus.vendor_of(port)

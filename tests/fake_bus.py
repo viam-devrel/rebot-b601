@@ -101,6 +101,13 @@ class FakeMotor:
             self.disable()
         self.mode = mode
 
+    def robstride_ping_host_id(self, host_id, timeout_ms=500):
+        self.controller._check_link()
+        present = self.controller.present_ids
+        if present is not None and self.can_id not in present:
+            raise CallError("robstride_ping_host_id failed: no reply")
+        return self.can_id, host_id
+
     def send_pos_vel(self, pos, vel):
         self.controller._check_link()
         self.commands.append(("pos_vel", pos, vel))
@@ -246,6 +253,8 @@ class FakeController:
         self.link_down = False
         self.polls = 0
         self.lock = threading.Lock()
+        self.present_ids: Optional[set] = None  # motor ids that answer a ping; None: all
+        self.no_hardware = False  # opens lazily, then fails on the first motor (macOS PCAN, adapter unplugged)
         FakeController.instances.append(self)
 
     def _check_link(self):
@@ -262,6 +271,8 @@ class FakeController:
 
     def add_robstride_motor(self, motor_id: int, feedback_id: int, model: str) -> FakeMotor:
         self._check_link()
+        if self.no_hardware:
+            raise CallError("add_robstride_motor failed: PCAN initialize failed: (PCAN_ERROR_ILLHW)")
         m = self.motors.get(motor_id)
         if m is None:
             m = FakeMotor(self, motor_id, feedback_id, model, vendor="robstride")
@@ -286,12 +297,19 @@ class FakeFactory:
         self.controllers: List[FakeController] = []
         self.fail_next_open = 0
         self.shared_state: Dict[int, FakeMotor] = {}
+        # Per channel: the motor ids that answer a ping there. A channel not listed fails to open.
+        self.channels: Optional[Dict[str, set]] = None
 
     def __call__(self, port: str, baud: int) -> FakeController:
         if self.fail_next_open > 0:
             self.fail_next_open -= 1
             raise CallError("cannot open port")
+        if self.channels is not None and port not in self.channels:
+            raise CallError(f"cannot open {port}")
         c = FakeController(port, baud)
+        if self.channels is not None:
+            c.present_ids = self.channels[port]
+            c.no_hardware = c.present_ids == "no hardware"
         # keep motor state across reconnects, as real hardware would
         for cid, m in self.shared_state.items():
             m.controller = c

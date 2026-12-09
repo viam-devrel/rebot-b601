@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from viam.proto.app.robot import ComponentConfig  # noqa: E402
 from viam.utils import dict_to_struct  # noqa: E402
 
+from src.rebot_b601 import bus as bus_mod  # noqa: E402
 from src.rebot_b601.bus import SharedBus  # noqa: E402
 from tests.fake_bus import FakeFactory  # noqa: E402
 
@@ -17,6 +18,7 @@ def factory(monkeypatch):
     f = FakeFactory()
     monkeypatch.setattr(SharedBus, "controller_factory", staticmethod(f))
     SharedBus.reset_instances()
+    bus_mod.LOCAL_ARMS.clear()
     yield f
     SharedBus.reset_instances()
 

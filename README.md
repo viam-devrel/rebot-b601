@@ -91,7 +91,7 @@ link6, about 73 mm past the front of the RS gripper body. The served chain stops
 tool mount, so at zero the RS arm reports x 135.5, z 217.7 mm. The RS arm rests in the same folded posture as DM, with positive joint 2/3 angles where DM
 uses negative.
 
-Not on RS yet: discovery finds DM boards only. Manual mode is damping only until gravity
+Not on RS yet: manual mode is damping only until gravity
 compensation is checked on the bench: the RS mass model exists but is unverified, so `gravity_scale` is
 forced to 0 and `{"gravity_torques": true}` reports the model's numbers with an "unverified" note rather
 than applying them.
@@ -139,9 +139,9 @@ The arm's model carries no tool geometry: a tool with no gripper component of it
 
 | Attribute | Type | Default | Description |
 |---|---|---|---|
-| `variant` | string | `"dm"` | `"dm"` for the B601-DM (Damiao, USB serial bridge) or `"rs"` for the B601-RS (RobStride, CAN). Must match the arm's: opening a port for the other vendor's motors is refused |
-| `arm` | string | unset | Name of the arm component. Declares the dependency, and inherits `port`/`baud` when the dependency is a local `B601Arm` object. Under viam-server it is a gRPC client, so nothing is inherited: set `port` yourself |
-| `port`, `baud` | | as above | dm: auto-detected if omitted. rs: `port` (the CAN channel) is **required**, configuration fails without it |
+| `variant` | string | the arm's, else `"dm"` | `"dm"` for the B601-DM (Damiao, USB serial bridge) or `"rs"` for the B601-RS (RobStride, CAN). Taken from the arm when `arm` names a B601 arm in this module. Must match the arm's: opening a port for the other vendor's motors is refused |
+| `arm` | string | unset | Name of the arm component. Declares the dependency, and inherits `variant`, `port` and `baud` from that arm when it runs in this module (as it does when both are configured from this module), so `{"arm": "arm"}` is a complete gripper config |
+| `port`, `baud` | | the arm's | dm: auto-detected if neither set nor inherited. rs: the CAN channel, required only when `arm` is unset or names an arm outside this module |
 | `open_position_deg` | number | dm `-270`; rs `340` | Motor angle when fully open. The RS default is bench-measured by jogging the jaw from closed to its hard stop, and is **only correct if the motor was zeroed with the jaws closed** (the procedure below). The value in use is logged at configure. Re-measure it (see below) if your zero is elsewhere. Rejected if it does not differ from `closed_position_deg`, or differs by more than 1440° |
 | `closed_position_deg` | number | `0` | Motor angle when fully closed |
 | `speed_deg_s` | number | dm `900`; rs `286.5` (5 rad/s, the vendor's limit) | Gripper motor speed, deg/s. dm sends it in the `FORCE_POS` frame; rs *paces the move with it* (see below), so on rs it is the spacing of the streamed setpoints rather than anything the motor is told. Clamped, with a warning, both here and in `set_speed`: dm 10–3000 (a fast leadscrew), rs 10–573 (10 rad/s, twice the vendor's reference `vlim`; 3000 deg/s is 52 rad/s, an order of magnitude past anything an rs-00 does, so it capped nothing) |
@@ -211,8 +211,8 @@ stalled jaw holds rather than grinds — unless the jaw was never seen to move a
 reading is the suspect part and re-commanding it would turn a bad read into a physical reversal, so
 the setpoints simply stop and the module says so in a warning.
 
-`port` is required, because the `arm` dependency is a gRPC client under viam-server and cannot hand
-over the local bus. `open_position_deg` defaults to `340`, measured on the bench by jogging the jaw from
+Set `arm` and the gripper shares that arm's CAN channel; set `port` only for a gripper without a B601 arm
+in this module. `open_position_deg` defaults to `340`, measured on the bench by jogging the jaw from
 closed to its hard stop. That default holds **only if motor `0x07` was zeroed with the jaws closed**
 (`{"set_zero_position": true}` with the jaws shut); a zero set anywhere else makes it wrong, and a wrong
 value misreports finger travel rather than failing, so the value in use is logged at every configure:
@@ -388,9 +388,17 @@ If you already calibrated via Seeed's LeRobot flow, the zeros are stored in the 
 ## Discovery
 
 Add the `devrel:rebot-b601:discovery` service (no attributes) and open its **Test** panel: it lists a
-ready-to-paste arm and gripper config for every attached B601-DM board, with `port` set to its stable
-`/dev/serial/by-id/...` path. Discovery identifies boards by USB vendor/product id from sysfs and never
-opens a serial port, so it is safe to run next to other serial devices.
+ready-to-paste arm and gripper config for every B601 it finds.
+
+- **B601-DM:** found by USB vendor/product id from sysfs, with `port` set to the board's stable
+  `/dev/serial/by-id/...` path. Discovery never opens a serial port, so it is safe to run next to other
+  serial devices.
+- **B601-RS:** a generic CAN adapter can't be identified from the USB side, so discovery opens each CAN
+  channel this module isn't already driving, pings RobStride ids 1–7 and closes it again. The channels
+  are the SocketCAN interfaces that are up on Linux, and `PCAN_USBBUS1` onwards on macOS. A ping sends
+  no enable, setpoint or parameter write. Joints 1–6 answering gives `{"variant": "rs", "port": "<channel>"}`.
+
+The gripper config is just `{"arm": ...}`: it takes the arm's variant and port.
 
 ```json
 { "name": "rebot-discovery", "api": "rdk:service:discovery", "model": "devrel:rebot-b601:discovery" }
@@ -399,8 +407,8 @@ opens a serial port, so it is safe to run next to other serial devices.
 `{"serial_ports": true}` via DoCommand lists every USB serial device on the machine with its USB id,
 which is the quickest way to see who owns which `/dev/ttyACM*`.
 
-Leaving `port` unset is fine on the DM arm: it resolves to the B601 the same way (`variant: "rs"`
-requires it). If no board is
+Leaving `port` unset is fine on the DM arm: it resolves to the B601 the same way (an RS arm
+requires it; run discovery to find the channel). If no board is
 attached the component fails with `no B601 USB-CAN board found` and the list of serial devices that
 are present, rather than opening something else.
 
@@ -512,4 +520,4 @@ firmware collision sensitivity, dedicated gripper bus.
 - Hardware validation of streamed moves, the software collision stop, the reconnect path, and
   manual mode. Everything in 0.2.0 was tested against the in-memory fake only.
 - Measuring the setpoint rate the 921600-baud bridge sustains and adjusting the `move_hz` default.
-- Hardware variant detection: `variant` is set by hand today, and discovery finds DM boards only.
+- Hardware variant detection: discovery now finds both variants (DM by USB id, RS by pinging CAN channels), but a hand-written config still sets `variant` by hand.

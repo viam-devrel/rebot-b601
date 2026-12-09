@@ -429,3 +429,20 @@ async def test_rs_geometries_follow_the_rs_model(factory):
     assert [g.label for g in geos] == rs.model.arm_links
     assert geos[2].center.x < 0  # link2's box sits behind the base at the rest pose (upper arm points back)
     assert geos[2].box.dims_mm.x == pytest.approx(326.53, abs=0.1)  # the RS link2 box; DM's is ~321
+
+
+def test_rs_gripper_needs_only_the_arm_name(factory):
+    # Under viam-server the arm dependency is a gRPC client, but both run in this module process,
+    # so the gripper finds the local arm by name and takes its channel and variant.
+    arm = B601Arm.new(make_config("b601-arm", **RS), {})
+    B601Gripper.validate_config(make_config("gripper", arm="b601-arm"))
+    g = B601Gripper.new(make_config("gripper", arm="b601-arm", open_position_deg=-120.0), {})
+    assert g.variant == "rs" and g.bus is arm.bus
+
+
+def test_rs_gripper_without_port_or_a_local_arm_says_what_to_set(factory):
+    with pytest.raises(ValueError, match="port"):
+        B601Gripper.validate_config(make_config("gripper", variant="rs"))
+    B601Gripper.validate_config(make_config("gripper", variant="rs", arm="elsewhere"))
+    with pytest.raises(ValueError, match="'port'"):
+        B601Gripper.new(make_config("gripper", variant="rs", arm="elsewhere"), {})
