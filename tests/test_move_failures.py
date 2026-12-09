@@ -58,3 +58,20 @@ async def test_rs_motors_that_stay_in_reset_refuse_the_move(factory):
     stuck.enable = lambda: None  # e.g. the motor lost power: it never comes back
     with pytest.raises(RuntimeError, match="joint3.*reset"):
         await arm.move_to_joint_positions(JointPositions(values=[10, 10, 10, 0, 0, 0]))
+
+
+async def test_an_rs_motor_in_reset_with_a_fault_is_not_re_enabled(factory):
+    # Bench 2026-12-09: joint2 dropped to reset reporting over-current + HALL encoder fault,
+    # and the reset check re-enabled it without looking at the fault.
+    from src.rebot_b601.arm import B601Arm
+    from src.rebot_b601.damiao import MotorFault
+    from tests.conftest import FAST, make_config
+
+    arm = B601Arm.new(make_config("arm", **dict(FAST, variant="rs", port="can0")), {})
+    m = factory.latest.motors[2]
+    m.disable()
+    m.status_code = 0x12  # over-current, HALL encoder fault
+    m._frozen = m._state()
+    with pytest.raises(MotorFault, match="joint2 .*HALL encoder fault"):
+        await arm.move_to_joint_positions(JointPositions(values=[5, 0, 0, 0, 0, 0]))
+    assert not m.enabled

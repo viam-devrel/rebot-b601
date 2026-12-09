@@ -431,11 +431,6 @@ class B601Arm(Arm, EasyResource):
                 # goes ahead on position alone; say so where the decision is made.
                 unchecked.append(JOINT_NAMES[i])
                 continue
-            if health.mode == "reset" and self._torque_enabled:
-                # Disabled although the module enabled it (a run-mode change or a power blip):
-                # it would ignore every setpoint (bench 2026-12-08).
-                in_reset.append(JOINT_NAMES[i])
-                continue
             if health.fault:
                 if health.transient and auto_clear:
                     LOGGER.warning("%s reports %s; clearing", JOINT_NAMES[i], health.status)
@@ -443,6 +438,12 @@ class B601Arm(Arm, EasyResource):
                     cleared = True
                     continue
                 raise MotorFault(JOINT_NAMES[i], health, hint='fix the cause, then send {"clear_errors": true}')
+            if health.mode == "reset" and self._torque_enabled:
+                # Disabled although the module enabled it (a run-mode change or a power blip): it would
+                # ignore every setpoint (bench 2026-12-08). Checked after faults, because a faulted motor
+                # also drops to reset and must not be re-enabled (bench 2026-12-09: HALL encoder fault).
+                in_reset.append(JOINT_NAMES[i])
+                continue
             if max(health.t_mos_c, health.t_rotor_c) >= self.temp_limit_c:
                 raise OverTemperatureError(
                     f"{JOINT_NAMES[i]} is at {max(health.t_mos_c, health.t_rotor_c):.0f} C "
