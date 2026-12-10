@@ -652,7 +652,10 @@ class B601Gripper(Gripper, EasyResource):
         # Same move as {"set": {"fraction": f}}: 0.0 closed, 1.0 open, and it waits for stall/arrival.
         if not 0.0 <= percent_open <= 1.0:
             raise ValueError(f"percent_open must be between 0.0 (closed) and 1.0 (open), got {percent_open}")
-        await asyncio.to_thread(self._move_until_settled, self.deg_from_fraction(percent_open))
+        target = self.deg_from_fraction(percent_open)
+        pos = await asyncio.to_thread(self._move_until_settled, target)
+        # Holding = stalled well short of the target (DM only, as in grab()).
+        self._holding = self.variant != "rs" and abs(pos - target) > self.holding_threshold_deg
 
     async def get_percent_open(self, *, extra=None, timeout=None, **kwargs) -> float:
         state = await asyncio.to_thread(self._state)

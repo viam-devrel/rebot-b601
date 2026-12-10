@@ -31,6 +31,17 @@ async def test_grab_detects_object_by_stall(gripper):
     assert status.is_holding_something and math.isclose(status.meta["stall_position_deg"], -120.0, abs_tol=2.0)
 
 
+async def test_set_percent_open_detects_holding_and_clears_it(gripper):
+    g, motor = gripper
+    await g.open()
+    motor.stall_at = math.radians(-120.0)  # jaws meet an object here
+    await g.set_percent_open(0.0)
+    assert (await g.is_holding_something()).is_holding_something is True
+    motor.stall_at = None
+    await g.set_percent_open(1.0)
+    assert (await g.is_holding_something()).is_holding_something is False
+
+
 async def test_set_pct_follows_a_teleop_leader_without_waiting(gripper, monkeypatch):
     """viam:teleop's command mode sends {"set_pct": <0..100 opening>} whenever the leader's grip
     moves 3 %. DM takes position, speed and force in one frame, so the jaw is commanded and the
