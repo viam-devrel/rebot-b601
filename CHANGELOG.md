@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0 (2026-12-10)
+
+### Added
+- The gripper implements `set_percent_open`, `get_percent_open` and `get_properties` from the Viam
+  gripper API, on the same scale as `{"set": {"fraction": f}}`: 0.0 closed, 1.0 open. Requires
+  viam-sdk 0.86.
+
+### Deprecated
+- The gripper's `{"get": true}` and `{"set": {"fraction": f}}` DoCommands, in favour of
+  `get_percent_open` and `set_percent_open`. They still work, and log a warning the first time each
+  is used.
+
 ## 0.7.1 (2026-12-09)
 
 ### Fixed

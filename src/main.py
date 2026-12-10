@@ -14,7 +14,7 @@ from .rebot_b601.gripper import B601Gripper  # noqa: F401
 # module, so the module sat out the 10 s stop timeout and was SIGKILLed on every
 # reconfigure, restart and shutdown. Track each connection and close it with the server.
 # Same approach as viamrobotics/viam-python-sdk#1326; remove once viam-sdk ships it.
-# ponytail: patches grpclib's private _protocol_factory; pinned by viam-sdk<0.86.
+# ponytail: patches grpclib's private _protocol_factory; pinned by viam-sdk<0.87.
 _protocol_factory = _GrpcServer._protocol_factory
 _close = _GrpcServer.close
 
