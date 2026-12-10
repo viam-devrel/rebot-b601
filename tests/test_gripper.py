@@ -1,3 +1,4 @@
+import logging
 import math
 
 import pytest
@@ -75,6 +76,39 @@ async def test_do_commands(gripper):
         await g.do_command({"set_force": 2.0})
     res = await g.do_command({"status": True})
     assert res["status"]["status"] == "enabled" and "open_fraction" in res["status"]
+
+
+async def test_percent_open_uses_the_api_scale(gripper):
+    """0.0 is closed (where grab goes), 1.0 is open (where open goes), like {"set": {"fraction": f}}."""
+    g, motor = gripper
+    assert (await g.get_properties()).percent_open_supported is True
+    await g.set_percent_open(0.5)
+    assert math.isclose(math.degrees(motor.pos), -135.0, abs_tol=2.0)
+    assert math.isclose(await g.get_percent_open(), 0.5, abs_tol=0.02)
+    await g.set_percent_open(1.0)
+    assert math.isclose(math.degrees(motor.pos), g.open_deg, abs_tol=2.0)
+    await g.set_percent_open(0.0)
+    assert math.isclose(math.degrees(motor.pos), g.closed_deg, abs_tol=2.0)
+    assert math.isclose(await g.get_percent_open(), 0.0, abs_tol=0.02)
+
+
+@pytest.mark.parametrize("bad", [-0.1, 1.5])
+async def test_set_percent_open_rejects_out_of_range(gripper, bad):
+    g, motor = gripper
+    with pytest.raises(ValueError):
+        await g.set_percent_open(bad)
+    assert motor.commands == []
+
+
+async def test_position_do_commands_warn_once_and_still_work(gripper, caplog):
+    g, motor = gripper
+    with caplog.at_level(logging.WARNING, logger="src.rebot_b601.gripper"):
+        for _ in range(2):
+            res = await g.do_command({"set": {"fraction": 0.5}, "get": True})
+            assert math.isclose(res["get"]["open_fraction"], 0.5, abs_tol=0.02)
+    warnings = [r.getMessage() for r in caplog.records if "deprecated" in r.getMessage()]
+    assert len(warnings) == 2
+    assert any("SetPercentOpen" in w for w in warnings) and any("GetPercentOpen" in w for w in warnings)
 
 
 async def test_fault_blocks_grab(gripper):

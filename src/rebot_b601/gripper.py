@@ -144,6 +144,7 @@ class B601Gripper(Gripper, EasyResource):
         self._holding = False
         self._last_stall_deg: Optional[float] = None
         self._torque_enabled = False
+        self._deprecation_warned: set = set()
 
     # ------------------------------------------------------------------ config
 
@@ -623,6 +624,12 @@ class B601Gripper(Gripper, EasyResource):
     def travel_m_from_deg(self, pos_deg: float) -> float:
         return self.fraction_from_deg(pos_deg) * self.model.gripper.travel_m
 
+    def _warn_deprecated(self, key: str, replacement: str):
+        # Once per resource instance, on first use; the command itself keeps working.
+        if key not in self._deprecation_warned:
+            self._deprecation_warned.add(key)
+            LOGGER.warning("the gripper's %s DoCommand is deprecated; use %s instead", key, replacement)
+
     # ---------------------------------------------------------- Viam API
 
     async def open(self, *, extra=None, timeout=None, **kwargs):
@@ -640,6 +647,19 @@ class B601Gripper(Gripper, EasyResource):
     async def is_holding_something(self, *, extra=None, timeout=None, **kwargs) -> Gripper.HoldingStatus:
         meta = {"stall_position_deg": self._last_stall_deg} if self._last_stall_deg is not None else {}
         return Gripper.HoldingStatus(is_holding_something=self._holding, meta=meta)
+
+    async def set_percent_open(self, percent_open: float, *, extra=None, timeout=None, **kwargs):
+        # Same move as {"set": {"fraction": f}}: 0.0 closed, 1.0 open, and it waits for stall/arrival.
+        if not 0.0 <= percent_open <= 1.0:
+            raise ValueError(f"percent_open must be between 0.0 (closed) and 1.0 (open), got {percent_open}")
+        await asyncio.to_thread(self._move_until_settled, self.deg_from_fraction(percent_open))
+
+    async def get_percent_open(self, *, extra=None, timeout=None, **kwargs) -> float:
+        state = await asyncio.to_thread(self._state)
+        return self.fraction_from_deg(math.degrees(state.pos))
+
+    async def get_properties(self, *, extra=None, timeout=None, **kwargs) -> Gripper.Properties:
+        return Gripper.Properties(percent_open_supported=True)
 
     async def stop(self, *, extra=None, timeout=None, **kwargs):
         def _stop():
@@ -716,6 +736,7 @@ class B601Gripper(Gripper, EasyResource):
                     h["hint"] = _FAULT_HINT
                 result[name] = h
             elif name == "get":
+                self._warn_deprecated("'get'", "GetPercentOpen")
                 state = await asyncio.to_thread(self._state)
                 pos = math.degrees(state.pos)
                 result[name] = {"pos_deg": pos, "open_fraction": self.fraction_from_deg(pos)}
@@ -723,6 +744,7 @@ class B601Gripper(Gripper, EasyResource):
                 # number: motor degrees; {"fraction": f} or {"deg": d}
                 if isinstance(arg, Mapping):
                     if "fraction" in arg:
+                        self._warn_deprecated("'set' {\"fraction\": f}", "SetPercentOpen")
                         target = self.deg_from_fraction(float(arg["fraction"]))
                     elif "deg" in arg:
                         target = float(arg["deg"])

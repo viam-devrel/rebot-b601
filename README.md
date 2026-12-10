@@ -313,14 +313,18 @@ Gripper:
 
 | Command | Effect |
 |---|---|
-| `{"get": true}` | Motor degrees and open fraction (0 closed, 1 open) |
-| `{"set": -135}` / `{"set": {"fraction": 0.5}}` | Move to a motor angle or an open fraction and wait for stall/arrival |
+| `{"get": true}` | Motor degrees and open fraction (0 closed, 1 open). Deprecated: use `get_percent_open` |
+| `{"set": -135}` / `{"set": {"fraction": 0.5}}` | Move to a motor angle or an open fraction and wait for stall/arrival. The `fraction` form is deprecated: use `set_percent_open` |
 | `{"set_pct": 50}` | Open to a percentage, 0 (closed) to 100 (open), clamped. dm sends the move and returns without waiting, so a teleop leader's grip can drive it continuously; rs runs the streamed move. See below |
 | `{"set_speed": 500}` / `{"get_speed": true}` | Gripper speed, deg/s |
 | `{"set_force": 0.2}` / `{"get_force": true}` | Grip force ratio `(0, 1]` (also `set_torque`/`get_torque`). dm only; refused on rs |
 | `{"grab_with_force": {"position": 0, "speed": 800, "force": 0.5}}` | One-shot grab with explicit target, speed, and force; `fraction` may replace `position`. dm only; refused on rs |
 | `{"status": true}` (also `raw_state`, `health`) | Decoded status, position, temperatures, open fraction, holding flag |
 | `{"torque": "disable"}` / `{"clear_errors": true}` / `{"set_zero_position": true}` | As for the arm |
+
+The gripper also implements the API's `set_percent_open` (0.0 closed to 1.0 open; waits like `set`),
+`get_percent_open` and `get_properties` (`percent_open_supported: true`). `get` and `set` with a
+`fraction` still work, but log a one-time deprecation warning pointing at them.
 
 To follow a leader's grip with `viam:teleop:leader-follower` (or `clutch`), use its `command` mode
 so the jaw opens as far as the leader's grip does, rather than `open_close`, which only snaps it

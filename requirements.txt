@@ -1,7 +1,8 @@
-# Tested against viam-sdk 0.85.2, whose stock arm servicer handles MoveThroughJointPositions(+Streamed)
-# and Get3DModels (0.80 needed a patched servicer). Capped so the next batch of new abstract Arm
-# methods is a deliberate bump, not a broken install.
-viam-sdk>=0.85.0,<0.86
+# Tested against viam-sdk 0.86.0, whose stock arm servicer handles MoveThroughJointPositions(+Streamed)
+# and Get3DModels (0.80 needed a patched servicer), and whose Gripper adds set_percent_open,
+# get_percent_open and get_properties. Capped so the next batch of new abstract Arm methods is a
+# deliberate bump, not a broken install.
+viam-sdk>=0.86.0,<0.87
 # 0.6.0 moved RobStride faults from status_code to fault_code (damiao.robstride_codes
 # reads both). Capped so the next contract change is a deliberate bump.
 motorbridge>=0.5.5,<0.7
